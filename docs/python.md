@@ -11,8 +11,10 @@ fig = plotipus.line(df, x="Bin", y="Counts", hue="Sample", lower="ratio").figure
 ## One function per kind
 
 Every kind is a function: `plotipus.line`, `scatter`, `hist`, `map`, `cat`
-and `table`. `plotipus.line(data, **options)` draws what `plotipus line`
-draws and returns a `Plot`: `.figure` is the matplotlib Figure (`.figures`
+and `table`; call them on the package, as in `plotipus.map(...)` after
+`import plotipus`. `map` is not exported by `from plotipus import *`, so it
+never shadows the builtin. `plotipus.line(data, **options)` draws what `plotipus line` draws and
+returns a `Plot`: `.figure` is the matplotlib Figure (`.figures`
 when `configs=` draws several), and Jupyter shows it inline. Nothing is
 written unless you ask: `save=True` (or `output=`, `format=`) writes the
 files the command line would, under the same names, and `.paths` lists them.
