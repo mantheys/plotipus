@@ -93,7 +93,7 @@ function dataTable(data) {
     <div class="table-wrap data"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-// The command of a card as typed in a shell, or as the plotipus.plot call that draws the same figure from Python.
+// The command of a card as typed in a shell, or as the Python call (plotipus.<kind>(...)) that draws the same figure.
 const LANGUAGES = [["shell", "Shell"], ["python", "Python"]];
 
 function commandText(figure, language) {

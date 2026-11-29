@@ -238,6 +238,8 @@ def _python_value(value):
         return _python_string(value)
     if isinstance(value, list):
         return "[" + ", ".join(map(_python_value, value)) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_python_value(k)}: {_python_value(v)}" for k, v in value.items()) + "}"
     return repr(value)
 
 
