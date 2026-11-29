@@ -10,6 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Sergio Manthey", email = "sergio.manthey@gmail.com" }]
 requires-python = ">=3.10"
+classifiers = ["Typing :: Typed"]
 dependencies = [
     "numpy",
     "pandas",
@@ -32,7 +33,7 @@ plotipus = "plotipus.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-plotipus = ["data/*.json", "data/*.mplstyle", "data/styles/*.json", "data/styles/*.mplstyle", "data/styles/classic/*"]
+plotipus = ["py.typed", "data/*.json", "data/*.mplstyle", "data/styles/*.json", "data/styles/*.mplstyle", "data/styles/classic/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
