@@ -233,9 +233,25 @@ def _python_string(text):
     return json.dumps(text, ensure_ascii=False)
 
 
+def _python_value(value):
+    if isinstance(value, str):
+        return _python_string(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_python_value, value)) + "]"
+    return repr(value)
+
+
 def python_call(command):
-    """The command line as the plotipus.plot call that draws the same figure from Python, one option per line."""
+    """The command line as the Python call that draws the same figure, one option per line: the keyword function
+    of its kind (plotipus.line(data, x=..., ...)) where there is one, else plotipus.plot with the same words."""
+    from plotipus import api
+
     tokens = shlex.split(command)
+    if tokens[1] in api.FUNCTIONS:
+        options = api.from_argv(tokens[1], tokens[2:])
+        lines = [_python_value(options.pop("data"))] + [f"{key}={_python_value(value)}" for key, value in options.items()]
+        body = "".join(f"    {line},\n" for line in lines)
+        return f"import plotipus\n\nplotipus.{tokens[1]}(\n{body})"
     lines, current = [_python_string(tokens[1])], None
     for token in tokens[2:]:
         if token.startswith("-") and not re.fullmatch(r"-[\d.]+(e-?\d+)?", token):

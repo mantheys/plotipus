@@ -2,7 +2,13 @@
 
 Command line: ``plotipus <kind> [options]`` draws one figure (kinds: line,
 scatter, hist, map, cat, table) and ``plotipus run <list>`` runs a list of
-such commands. From Python, the same building blocks are importable::
+such commands. From Python, a kind is a function of a DataFrame that returns
+the figure::
+
+    plotipus.line(df, x="E", y="N", hue="Sample", lower="ratio").figure
+
+``plotipus.plot("line", "--datafile", ...)`` runs any command line, and the
+building blocks are importable::
 
     from plotipus import style, load_frame, plot_data, create_common_subplots
 """
@@ -24,6 +30,7 @@ from .plot import (
     plot_data,
 )
 from .project import load_project
+from .api import Plot, PlotipusError, PlotipusWarning, line
 
 
 def plot(kind, *argv):
@@ -36,6 +43,9 @@ def plot(kind, *argv):
 
 
 __all__ = [
+    "Plot",
+    "PlotipusError",
+    "PlotipusWarning",
     "add_centered_suptitle",
     "apply_legend_style",
     "apply_legend_style_clear_of_data",
@@ -48,6 +58,7 @@ __all__ = [
     "format_with_band",
     "format_with_error",
     "import_data",
+    "line",
     "load_frame",
     "load_project",
     "plot",

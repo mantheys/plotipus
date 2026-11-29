@@ -9,7 +9,7 @@ import sys
 
 import matplotlib
 
-from .. import registry
+from .. import _capture, registry
 from .. import style
 from ..annotations import add_annotation_args
 from ..scales import add_scale_args
@@ -142,7 +142,8 @@ def main(module, argv=None):
 def _run(module, argv):
     parser = module.build_parser()
     args = parser.parse_args(argv)
-    if not getattr(args, "show", False):
+    # A Python call (plotipus.api) leaves the caller's backend alone.
+    if not getattr(args, "show", False) and _capture.current() is None:
         matplotlib.use("Agg")
     setup_legend_frame(args)
     style.set_layout(getattr(args, "layout", None))

@@ -6,6 +6,16 @@ New options; every existing command renders as before, except the colorbar
 of `map --corner`, which is now as tall as the grid and as wide as the bar of
 a single plot (it was a hairline beside the lower rows).
 
+- A Python function per plot kind, starting with `line`:
+  `plotipus.line(df, x="E", y="N", hue="Sample", lower="ratio")` draws from an
+  in-memory DataFrame (or a dict of them, or data file names) and returns a
+  `Plot` (`.figure`, `.figures`, `.paths`) shown inline by Jupyter; it saves
+  only with `save=True`/`output=`/`format=`. Every option of `plotipus line`
+  is a keyword, read from its parser (`plotipus.api`); errors raise
+  `TypeError` or `PlotipusError`, warnings are `PlotipusWarning`, and the
+  progress output is left out. The web gallery's Python tab shows the `line`
+  commands as such calls. `plotipus.plot` and the command line are unchanged.
+- The package ships `py.typed` (classifier `Typing :: Typed`).
 - `map --corner X1 X2 ... --contour`: a posterior corner plot. Below the
   diagonal, the credible regions of each pair (`--contour_sigmas`; the
   smallest regions holding 68.3, 95.4, ... % of the points), filled from the
