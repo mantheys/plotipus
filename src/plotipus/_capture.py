@@ -17,14 +17,26 @@ if TYPE_CHECKING:
 
 
 @dataclass
+class TableText:
+    """One table of the table kind: the frame and its LaTeX, HTML and Markdown."""
+
+    frame: "pd.DataFrame"
+    latex: str
+    html: str
+    markdown: str
+
+
+@dataclass
 class Capture:
     """``frames`` replaces the file lookup of --datafile entries; every figure
     reaching :func:`plotipus.io.save_figure_to_paths` is appended to
-    ``figures`` (laid out, as when saved) and written only when ``save``."""
+    ``figures`` (laid out, as when saved), every table to ``tables``, and
+    files are written only when ``save``."""
 
     save: bool = False
     frames: Optional[Mapping[str, "pd.DataFrame"]] = None
     figures: list["Figure"] = field(default_factory=list)
+    tables: list[TableText] = field(default_factory=list)
     paths: list[Path] = field(default_factory=list)
 
 

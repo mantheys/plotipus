@@ -16,6 +16,14 @@ a single plot (it was a hairline beside the lower rows).
   progress output is left out. The web gallery's Python tab shows the `line`
   commands as such calls. `plotipus.plot` and the command line are unchanged.
 - The package ships `py.typed` (classifier `Typing :: Typed`).
+- Every plot kind is a Python function: `plotipus.scatter`, `hist`, `map` and
+  `cat` work as `plotipus.line` does, and `plotipus.table(df, y=...)` returns
+  a `Table` (`.frame`, `.latex`, `.html`, `.markdown`, `.paths`) without
+  writing anything unless asked. `select={"Sample": "Data"}` stands for
+  `--select Sample -s Data`. The gallery's Python tab shows every command as
+  such a call.
+- `table --markdown` also writes the table as Markdown (`.md`), `table --pdf`
+  as a PDF of the tabular cropped to it (compiled with `pdflatex`).
 - `map --corner X1 X2 ... --contour`: a posterior corner plot. Below the
   diagonal, the credible regions of each pair (`--contour_sigmas`; the
   smallest regions holding 68.3, 95.4, ... % of the points), filled from the

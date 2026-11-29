@@ -1092,7 +1092,9 @@ plotipus scatter --datafile Distributions -x Value -y Response --hue Distributio
 
 ## Tables
 
-`table` aggregates `-y` into LaTeX (and `--html`) tables: rows are configs
+`table` aggregates `-y` into LaTeX tables (and with `--html`, `--markdown`
+or `--pdf` also an HTML page, a Markdown table or a PDF of the tabular cropped
+to it, compiled with `pdflatex`): rows are configs
 (or `--row_name` values), columns the `--variables`, each cell the `--agg`
 (`mean`, `sum`, `std`, `median`) of its values with an error. The error
 follows the quantity, as in the plots (style guide U10):

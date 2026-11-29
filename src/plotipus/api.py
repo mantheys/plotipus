@@ -23,7 +23,7 @@ import warnings
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Sequence, Union
 
 from . import _capture
 
@@ -86,6 +86,28 @@ class Plot:
 
         images = (base64.b64encode(_png(fig)).decode() for fig in self.figures)
         return "".join(f'<img src="data:image/png;base64,{data}"/>' for data in images)
+
+
+@dataclass
+class Table:
+    """The result of :func:`table`: the table as a DataFrame and as text
+    (LaTeX as the .tex file holds it, HTML, Markdown) and, when saved, the
+    files written. Jupyter shows its HTML, ``print`` its Markdown."""
+
+    frame: pd.DataFrame
+    latex: str
+    html: str
+    markdown: str
+    paths: list[Path] = field(default_factory=list)
+
+    def __str__(self) -> str:
+        return self.markdown
+
+    def _repr_html_(self) -> str:
+        return self.html
+
+    def _repr_markdown_(self) -> str:
+        return self.markdown
 
 
 def _png(fig) -> bytes:
@@ -162,6 +184,11 @@ def to_argv(kind: str, options: Mapping[str, Any]) -> list[str]:
     table = keywords(kind)
     argv: list[str] = []
     given: dict[str, str] = {}
+    options = dict(options)
+    if isinstance(options.get("select"), Mapping):
+        if options.get("save_values") is not None:
+            raise TypeError(f"plotipus.{kind}(): select={{column: value}} already gives the values; leave out save_values")
+        options["select"], options["save_values"] = _selection(kind, options["select"])
     for key, value in options.items():
         if value is None and key in table:
             continue
@@ -175,6 +202,21 @@ def to_argv(kind: str, options: Mapping[str, Any]) -> list[str]:
         given[keyword.dest] = key
         argv += _option_words(kind, key, keyword, value)
     return argv
+
+
+def _selection(kind: str, select: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """``--select`` columns and ``-s`` values of ``select={column: value or
+    [values]}``; values past the last column belong to it, so only the last
+    column can take several values (it is moved last when it is not)."""
+    items = [(str(column), _words(value)) for column, value in select.items()]
+    several = [item for item in items if len(item[1]) > 1]
+    if len(several) > 1:
+        raise TypeError(f"plotipus.{kind}(): select can give several values to one column only, got "
+                        f"{', '.join(column for column, _ in several)}")
+    items = [item for item in items if len(item[1]) <= 1] + several
+    if any(not values for _, values in items):
+        raise TypeError(f"plotipus.{kind}(): select needs a value for every column")
+    return [column for column, _ in items], [v for _, values in items for v in values]
 
 
 def _option_words(kind, key, keyword, value) -> list[str]:
@@ -195,6 +237,8 @@ def _option_words(kind, key, keyword, value) -> list[str]:
         return []  # a flag set to its default
     action = actions[0]
     flag = _flag(action)
+    if value is True and action.nargs in ("?", "*"):
+        return [flag]  # the option alone (its const, or no values)
     if isinstance(action, argparse._AppendAction) and not isinstance(action, argparse._ExtendAction):
         items = [value] if isinstance(value, str) or not isinstance(value, (list, tuple)) else list(value)
         words = []
@@ -237,6 +281,9 @@ def from_argv(kind: str, argv: Sequence[str]) -> dict[str, Any]:
         if not words and action.nargs == 0:
             options[name] = not (isinstance(action, argparse._StoreFalseAction) or flag.startswith("--no-"))
             continue
+        if not words:  # nargs "?" or "*" given alone
+            options[name] = True
+            continue
         values: list[Any] = [_number(w, action.type) for w in words]
         value = values[0] if action.nargs in (None, "?") else values
         if isinstance(action, argparse._AppendAction) and not isinstance(action, argparse._ExtendAction):
@@ -245,10 +292,27 @@ def from_argv(kind: str, argv: Sequence[str]) -> dict[str, Any]:
             options[name] += values
         else:
             options[name] = value
+    # --select COLUMNS -s VALUES reads as select={column: value}.
+    if "select" in options and "save_values" in options:
+        from .selection import selection_pairs
+
+        pairs = selection_pairs(_as_list(options["select"]), _as_list(options["save_values"]))
+        grouped: dict[str, list[Any]] = {}
+        for column, value in pairs:
+            grouped.setdefault(column, []).append(value)
+        select = {column: values[0] if len(values) == 1 else values for column, values in grouped.items()}
+        if _selection(kind, select) == ([str(c) for c in _as_list(options["select"])],
+                                        [_word(v) for v in _as_list(options["save_values"])]):
+            options["select"] = select
+            del options["save_values"]
     # One value reads as itself (horizontal=-1, lower="ratio"), except one item of a repeated many-valued option.
     by_name = {k.name: k.actions[0] for k in by_dest.values()}
     return {k: v[0] if isinstance(v, list) and len(v) == 1 and not _repeated_many(by_name.get(k)) else v
             for k, v in options.items()}
+
+
+def _as_list(value) -> list:
+    return list(value) if isinstance(value, list) else [value]
 
 
 def _repeated_many(action) -> bool:
@@ -273,25 +337,16 @@ _KEPT = ("Warning", "Error", "Data file not found")
 
 
 def _messages(text: str) -> list[tuple[str, str]]:
-    """``(kind, message)`` for each warning/error of plotipus's printed output
-    (a message runs on until the next line that starts one or is blank)."""
-    found: list[list[str]] = []
-    open_message = False
-    for line in map(str.strip, text.splitlines()):
-        match = _MESSAGE.match(line)
-        if match:
-            found.append([match.group(1), match.group(2)])
-            open_message = True
-        elif open_message and line:
-            found[-1][1] += " " + line
-        else:
-            open_message = False
-    return [(kind, message.strip()) for kind, message in found if kind in _KEPT]
+    """``(kind, message)`` for each warning/error line of plotipus's printed
+    output (printed unwrapped while a call captures it)."""
+    found = [_MESSAGE.match(line.strip()) for line in text.splitlines()]
+    return [(m.group(1), m.group(2).strip()) for m in found if m and m.group(1) in _KEPT]
 
 
 def run(kind: str, data: Data, options: Mapping[str, Any], *, save: bool = False, quiet: bool = True,
-        name: str = "data") -> Plot:
-    """Draw ``kind`` from ``data`` with keyword ``options`` (see :func:`to_argv`)."""
+        name: str = "data") -> Union[Plot, Table]:
+    """Draw ``kind`` from ``data`` with keyword ``options`` (see :func:`to_argv`):
+    a :class:`Table` for the table kind, else a :class:`Plot`."""
     import pandas as pd
 
     from .legacy import kind_module
@@ -320,6 +375,7 @@ def run(kind: str, data: Data, options: Mapping[str, Any], *, save: bool = False
         with contextlib.ExitStack() as stack:
             if quiet:
                 stack.enter_context(contextlib.redirect_stdout(out))
+                stack.enter_context(_unwrapped())
             stack.enter_context(contextlib.redirect_stderr(err))
             try:
                 kind_module(kind).main(argv)
@@ -332,14 +388,46 @@ def run(kind: str, data: Data, options: Mapping[str, Any], *, save: bool = False
         if err.getvalue() and not quiet:
             print(err.getvalue(), end="")
     messages = _messages(out.getvalue()) if quiet else []
-    if not capture.figures:
+    made = capture.tables if kind == "table" else capture.figures
+    if not made:
         problems = [m if k != "Data file not found" else f"{k}: {m}" for k, m in messages if k != "Warning"]
         problems = problems or [m for _, m in messages]
-        raise PlotipusError(f"plotipus.{kind}() drew no figure" + (": " + "; ".join(problems) if problems else ""))
+        what = "made no table" if kind == "table" else "drew no figure"
+        raise PlotipusError(f"plotipus.{kind}() {what}" + (": " + "; ".join(problems) if problems else ""))
     for _, message in messages:
-        warnings.warn(message, PlotipusWarning, stacklevel=3)
+        warnings.warn(message, PlotipusWarning, stacklevel=4)
+    if kind == "table":
+        text = capture.tables[0]
+        return Table(text.frame, text.latex, text.html, text.markdown, list(capture.paths))
     _detach(capture.figures)
     return Plot(list(capture.figures), list(capture.paths))
+
+
+# Options that write files: giving one saves unless save=False.
+_WRITING = ("output", "format", "output_name", "html", "markdown", "pdf")
+
+
+def _call(kind: str, values: dict[str, Any], options: dict[str, Any]) -> Any:
+    """Run ``kind`` with the parameters of a kind function (its ``locals()``) and its ``**options``."""
+    values = {k: v for k, v in values.items() if k != "options"}
+    data, save, quiet, name = (values.pop(k) for k in ("data", "save", "quiet", "name"))
+    if save is None:
+        save = any(values.get(k) not in (None, False) or options.get(k) not in (None, False) for k in _WRITING)
+    return run(kind, data, {**values, **options}, save=save, quiet=quiet, name=name)
+
+
+@contextlib.contextmanager
+def _unwrapped():
+    """rich prints each message on one line (no wrapping at 80 columns), so that it can be read back."""
+    from rich import get_console
+
+    console = get_console()
+    width = console._width
+    console.width = 100_000
+    try:
+        yield
+    finally:
+        console._width = width
 
 
 def _detach(figures) -> None:
@@ -428,18 +516,199 @@ def line(
     PlotipusError
         Nothing was drawn (missing data or column, an invalid option value).
     """
-    named = dict(x=x, y=y, hue=hue, style=style, facet=facet, lower=lower, plot_type=plot_type, labelx=labelx,
-                 labely=labely, logx=logx, logy=logy, rangex=rangex, rangey=rangey, title=title, medium=medium,
-                 output=output, format=format)
-    if save is None:
-        save = output is not None or format is not None
-    return run("line", data, {**named, **options}, save=save, quiet=quiet, name=name)
+    return _call("line", locals(), options)
+
+
+
+Medium = Literal["slides", "paper", "web", "all"]
+Paths = Union[str, os.PathLike, Sequence[Union[str, os.PathLike]], None]
+
+
+def scatter(
+    data: Data,
+    *,
+    x: Optional[str] = None,
+    y: Optional[str] = None,
+    hue: Optional[str] = None,
+    colorby: Optional[str] = None,
+    sizeby: Optional[str] = None,
+    labelx: Optional[str] = None,
+    labely: Union[str, Sequence[str], None] = None,
+    rangex: Optional[Sequence[float]] = None,
+    rangey: Optional[Sequence[float]] = None,
+    title: Optional[str] = None,
+    medium: Optional[Medium] = None,
+    save: Optional[bool] = None,
+    output: Paths = None,
+    format: Union[str, Sequence[str], None] = None,
+    quiet: bool = True,
+    name: str = "data",
+    **options: Any,
+) -> Plot:
+    """Points of ``y`` against ``x``, as ``plotipus scatter`` draws them:
+    coloured by the ``hue`` column (categories) or by the ``colorby`` column
+    (a colour scale), sized by ``sizeby``.
+
+    Every other option of ``plotipus scatter --help`` is a keyword, by its
+    long name; ``data``, ``save``, ``output``, ``format``, ``quiet`` and
+    ``name`` work as for :func:`line`. Returns a :class:`Plot`; raises
+    TypeError for an unknown keyword, :class:`PlotipusError` when nothing
+    could be drawn.
+    """
+    return _call("scatter", locals(), options)
+
+
+def hist(
+    data: Data,
+    *,
+    x: Union[str, Sequence[str], None] = None,
+    hue: Optional[str] = None,
+    bins: Optional[int] = None,
+    hist_type: Optional[Literal["hist", "kde", "ecdf"]] = None,
+    weight: Optional[str] = None,
+    density: bool = False,
+    flow: Optional[Literal["none", "hint", "show"]] = None,
+    labelx: Optional[str] = None,
+    labely: Optional[str] = None,
+    logy: bool = False,
+    rangex: Optional[Sequence[float]] = None,
+    title: Optional[str] = None,
+    medium: Optional[Medium] = None,
+    save: Optional[bool] = None,
+    output: Paths = None,
+    format: Union[str, Sequence[str], None] = None,
+    quiet: bool = True,
+    name: str = "data",
+    **options: Any,
+) -> Plot:
+    """Histograms of the per-event values in the ``x`` column(s), as
+    ``plotipus hist`` draws them: one per ``hue`` value, ``bins`` bins,
+    weighted by the ``weight`` column, as a histogram, KDE or ECDF
+    (``hist_type``), under- and overflow per ``flow``.
+
+    Every other option of ``plotipus hist --help`` is a keyword, by its
+    long name; ``data``, ``save``, ``output``, ``format``, ``quiet`` and
+    ``name`` work as for :func:`line`. Returns a :class:`Plot`; raises
+    TypeError for an unknown keyword, :class:`PlotipusError` when nothing
+    could be drawn.
+    """
+    return _call("hist", locals(), options)
+
+
+def map(
+    data: Data,
+    *,
+    x: Optional[str] = None,
+    y: Optional[str] = None,
+    z: Optional[str] = None,
+    bins: Optional[int] = None,
+    contour: bool = False,
+    contour_sigmas: Optional[Sequence[float]] = None,
+    corner: Optional[Sequence[str]] = None,
+    corner_labels: Optional[Sequence[str]] = None,
+    logz: bool = False,
+    labelx: Optional[str] = None,
+    labely: Optional[str] = None,
+    title: Optional[str] = None,
+    medium: Optional[Medium] = None,
+    save: Optional[bool] = None,
+    output: Paths = None,
+    format: Union[str, Sequence[str], None] = None,
+    quiet: bool = True,
+    name: str = "data",
+    **options: Any,
+) -> Plot:
+    """2D maps, as ``plotipus map`` draws them: a 2D histogram of ``x`` and
+    ``y`` (or the ``z`` values on that grid), its credible ``contour``
+    regions at ``contour_sigmas``, or a corner plot of the ``corner``
+    variables (with ``contour=True``, a posterior corner plot).
+
+    Every other option of ``plotipus map --help`` is a keyword, by its
+    long name; ``data``, ``save``, ``output``, ``format``, ``quiet`` and
+    ``name`` work as for :func:`line`. Returns a :class:`Plot`; raises
+    TypeError for an unknown keyword, :class:`PlotipusError` when nothing
+    could be drawn.
+    """
+    return _call("map", locals(), options)
+
+
+def cat(
+    data: Data,
+    *,
+    x: Optional[str] = None,
+    y: Optional[str] = None,
+    hue: Optional[str] = None,
+    kind: Optional[Literal["line", "point", "lollipop", "bar", "box", "violin", "strip"]] = None,
+    orient: Optional[Literal["v", "h"]] = None,
+    sort: Optional[Literal["asc", "desc"]] = None,
+    stacked: bool = False,
+    errory: bool = False,
+    labelx: Optional[str] = None,
+    labely: Optional[str] = None,
+    title: Optional[str] = None,
+    medium: Optional[Medium] = None,
+    save: Optional[bool] = None,
+    output: Paths = None,
+    format: Union[str, Sequence[str], None] = None,
+    quiet: bool = True,
+    name: str = "data",
+    **options: Any,
+) -> Plot:
+    """A value of ``y`` per category of ``x``, as ``plotipus cat`` draws it:
+    as points, lines, lollipops, bars, boxes, violins or strips (``kind``),
+    one per ``hue`` value, ``stacked`` bars, ``sort``-ed categories.
+
+    Every other option of ``plotipus cat --help`` is a keyword, by its
+    long name; ``data``, ``save``, ``output``, ``format``, ``quiet`` and
+    ``name`` work as for :func:`line`. Returns a :class:`Plot`; raises
+    TypeError for an unknown keyword, :class:`PlotipusError` when nothing
+    could be drawn.
+    """
+    return _call("cat", locals(), options)
+
+
+def table(
+    data: Data,
+    *,
+    y: Optional[str] = None,
+    x: Optional[str] = None,
+    hue: Optional[str] = None,
+    facet: Optional[Sequence[str]] = None,
+    stats: Optional[Sequence[Literal["mean", "var", "std", "median", "corr", "line", "n"]]] = None,
+    cutflow: bool = False,
+    title: Optional[str] = None,
+    caption: Optional[str] = None,
+    siunitx: bool = False,
+    markdown: bool = False,
+    html: bool = False,
+    pdf: bool = False,
+    save: Optional[bool] = None,
+    output: Paths = None,
+    quiet: bool = True,
+    name: str = "data",
+    **options: Any,
+) -> Table:
+    """A LaTeX table of ``y``, as ``plotipus table`` writes it: rows per
+    config (or ``hue`` value), columns per ``facet`` value, or the ``stats``
+    of the columns, or a ``cutflow``.
+
+    Returns a :class:`Table`: ``.frame``, ``.latex`` (the .tex file),
+    ``.html``, ``.markdown`` and, when saved, ``.paths``. Nothing is
+    written unless ``save=True``, ``output=`` or one of ``markdown``,
+    ``html`` and ``pdf`` (which also write a .md, .html or .pdf file; the
+    PDF needs pdflatex). Every other option of ``plotipus table --help`` is a
+    keyword; raises TypeError for an unknown keyword, :class:`PlotipusError`
+    when no table could be made.
+    """
+    return _call("table", locals(), options)
 
 
 # The kinds that have a keyword function (plotipus.<kind>).
-FUNCTIONS = ("line",)
+FUNCTIONS = ("line", "scatter", "hist", "map", "cat", "table")
 
 # Keywords of a kind function's own (not parser options).
 OWN = frozenset({"data", "save", "quiet", "name", "options"})
 
-__all__ = ["FUNCTIONS", "Data", "Plot", "PlotipusError", "PlotipusWarning", "from_argv", "keyword_names", "line", "to_argv"]
+# map is left out of __all__: "from plotipus.api import *" would hide the builtin map.
+__all__ = ["FUNCTIONS", "Data", "Plot", "PlotipusError", "PlotipusWarning", "Table", "cat", "from_argv", "hist", "keyword_names", "line",
+           "scatter", "table", "to_argv"]

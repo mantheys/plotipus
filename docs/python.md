@@ -10,13 +10,20 @@ fig = plotipus.line(df, x="Bin", y="Counts", hue="Sample", lower="ratio").figure
 
 ## One function per kind
 
-`plotipus.line(data, **options)` draws what `plotipus line` draws and returns
-a `Plot`: `.figure` is the matplotlib Figure (`.figures` when `configs=`
-draws several), and Jupyter shows it inline. Nothing is written unless you
-ask: `save=True` (or `output=`, `format=`) writes the files the command line
-would, under the same names, and `.paths` lists them. `line` is the first
-kind with a function; the others follow, and `plotipus.plot` (below) runs
-every kind.
+Every kind is a function: `plotipus.line`, `scatter`, `hist`, `map`, `cat`
+and `table`; call them on the package, as in `plotipus.map(...)` after
+`import plotipus`. `map` is not exported by `from plotipus import *`, so it
+never shadows the builtin. `plotipus.line(data, **options)` draws what `plotipus line` draws and
+returns a `Plot`: `.figure` is the matplotlib Figure (`.figures`
+when `configs=` draws several), and Jupyter shows it inline. Nothing is
+written unless you ask: `save=True` (or `output=`, `format=`) writes the
+files the command line would, under the same names, and `.paths` lists them.
+
+```python
+plotipus.hist(df, x="Value", hue="Sample", bins=40, select={"Distribution": "Gaussian"})
+plotipus.map(posterior, corner=["Strength", "Mass", "Width"], contour=True, select={"Experiment": "Experiment A"})
+plotipus.cat(yields, x="Channel", y="Yield", kind="bar")
+```
 
 `data` is a DataFrame (one row per series, array cells, the
 [DataFrame convention](../README.md#your-own-data)), a dict of DataFrames by
@@ -36,6 +43,11 @@ keywords are read from the command-line parser, so the two cannot differ:
 | `--stacked`, `--no-sci_in_label` | `stacked=True`, `sci_in_label=False` |
 | `--lower_rangey 0.5 1.5` | `lower_rangey=(0.5, 1.5)` |
 | `--lower ratio --lower column:Pull` | `lower=["ratio", "column:Pull"]` |
+| `--select Sample Stage -s Data Raw` | `select={"Sample": "Data", "Stage": "Raw"}` |
+| `--select Sample -s Data Simulation` | `select={"Sample": ["Data", "Simulation"]}` |
+
+In `select`, only one column can take several values (the command line gives
+the values past the last column to it).
 
 An unknown keyword raises `TypeError` (with the closest names), a plot that
 cannot be drawn (a missing file or column, an invalid value) raises
@@ -43,7 +55,24 @@ cannot be drawn (a missing file or column, an invalid value) raises
 prints it); plotipus's warnings are issued as `plotipus.PlotipusWarning`.
 The functions leave matplotlib's backend alone and keep no figure open in
 pyplot. The [web gallery](https://mantheys.github.io/plotipus/#gallery)
-shows every `line` command as such a call (its Shell / Python switch).
+shows every command as such a call (its Shell / Python switch).
+
+## Tables
+
+`plotipus.table(data, y=..., **options)` returns a `Table`: `.frame` (the
+table as a DataFrame), `.latex` (what the `.tex` file holds), `.html` and
+`.markdown`; Jupyter shows the HTML and `print` the Markdown. As for the
+plots nothing is written unless asked: `save=True` or `output=` writes the
+`.tex` file, and `markdown=True`, `html=True` and `pdf=True` also write a
+`.md`, `.html` or `.pdf` file (the command line's `--markdown`, `--html`,
+`--pdf`). The PDF is the tabular on a page cropped to it, compiled with
+`pdflatex` (a LaTeX installation with booktabs; siunitx for `--siunitx`).
+
+```python
+moments = plotipus.table("Moments", y="Value", facet=["Mean", "Std"], select={"Sample": "Data"})
+print(moments)            # Markdown
+moments.latex             # the .tex file
+```
 
 ## The command line from Python
 
