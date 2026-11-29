@@ -639,12 +639,17 @@ def _output_dirs(output_arg, default_dir, subfolder):
 def save_table_to_paths(write_func, output_arg, output_file, default_output_dir=None, rprint_func=None, subfolder=None):
     """Call ``write_func(full_path)`` for every --output directory (or the
     default table directory when none is given)."""
+    capture = _capture.current()
+    if capture is not None and not capture.save:
+        return
     rprint_func = rprint_func or rprint
     default_dir = default_output_dir or globals()["default_output_dir"]("tables")
     for output_dir in _output_dirs(output_arg, default_dir, subfolder):
         os.makedirs(output_dir, exist_ok=True)
         full_path = os.path.join(output_dir, output_file)
         write_func(full_path)
+        if capture is not None:
+            capture.paths.append(Path(full_path))
         rprint_func(f"[green]Success:[/green] Table saved to:\n{full_path}")
 
 
