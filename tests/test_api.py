@@ -1,6 +1,8 @@
 """The keyword-argument Python API (plotipus.api): plotipus.line(df, ...)."""
 
 import inspect
+import shutil
+import typing
 import os
 import subprocess
 import sys
@@ -17,6 +19,7 @@ from matplotlib.figure import Figure
 import plotipus
 from plotipus import api
 from plotipus.kinds import line as line_kind
+from plotipus.legacy import kind_module
 
 
 @pytest.fixture
@@ -33,19 +36,34 @@ def spectra():
 # --- The keywords cannot drift from the parser ------------------------------------------
 
 
-def test_every_parser_option_is_a_keyword():
-    parser = line_kind.build_parser()
-    dests = {k.dest for k in api.keywords("line").values()}
+@pytest.mark.parametrize("kind", api.FUNCTIONS)
+def test_every_parser_option_is_a_keyword(kind):
+    parser = kind_module(kind).build_parser()
+    dests = {k.dest for k in api.keywords(kind).values()}
     missing = sorted({a.dest for a in parser._actions if a.option_strings and a.dest not in api.EXCLUDED} - dests)
-    assert not missing, f"options of `plotipus line` with no keyword of plotipus.line(): {missing}"
+    assert not missing, f"options of `plotipus {kind}` with no keyword of plotipus.{kind}(): {missing}"
 
 
-def test_every_named_parameter_is_a_parser_option():
-    table = api.keywords("line")
-    parameters = set(inspect.signature(plotipus.line).parameters) - api.OWN
+@pytest.mark.parametrize("kind", api.FUNCTIONS)
+def test_every_named_parameter_is_a_parser_option(kind):
+    table = api.keywords(kind)
+    function = getattr(plotipus, kind)
+    parameters = set(inspect.signature(function).parameters) - api.OWN
     assert parameters <= set(table), sorted(parameters - set(table))
     # A named parameter is the documented spelling of its option.
     assert all(table[p].name == p for p in parameters), [p for p in parameters if table[p].name != p]
+    # Its Literal choices are the parser's.
+    hints = typing.get_type_hints(function, localns={"pd": pd, "Figure": Figure})
+    for parameter in parameters:
+        literals = [a for a in _flatten(hints[parameter]) if typing.get_origin(a) is typing.Literal]
+        if literals:
+            assert set(typing.get_args(literals[0])) == set(table[parameter].actions[0].choices), parameter
+
+
+def _flatten(hint):
+    yield hint
+    for arg in typing.get_args(hint):
+        yield from _flatten(arg)
 
 
 @pytest.mark.parametrize("options, argv", [
@@ -53,7 +71,8 @@ def test_every_named_parameter_is_a_parser_option():
     ({"x": "E", "y": "N", "iterable": "Sample", "style": "Stage"}, ["-x", "E", "-y", "N", "--hue", "Sample", "-c", "Stage"]),
     ({"y": "N", "lower": ["ratio", "column:S"]}, ["-y", "N", "--lower", "ratio", "--lower", "column:S"]),
     ({"y": "N", "lower": "ratio", "lower_rangey": (0.5, 1.5)}, ["-y", "N", "--lower", "ratio", "--lower_rangey", "0.5", "1.5"]),
-    ({"y": "N", "select": ["Stage", "Raw"], "stacked": True}, ["-y", "N", "--select", "Stage", "Raw", "--stacked"]),
+    ({"y": "N", "select": {"Stage": "Raw"}, "stacked": True}, ["-y", "N", "--select", "Stage", "-s", "Raw", "--stacked"]),
+    ({"y": "N", "select": {"S": ["A", "B"], "T": 1}}, ["-y", "N", "--select", "T", "S", "-s", "1", "A", "B"]),
     ({"y": "N", "sci_in_label": False, "logy": True, "logx": False}, ["-y", "N", "--no-sci_in_label", "--logy"]),
     ({"y": "N", "error_label": False, "facet": ["a", "b"]}, ["-y", "N", "--no-error_label", "--variables", "a", "b"]),
     ({"y": "N", "horizontal": [-1, 2.5], "title": "-- a title"}, ["-y", "N", "--horizontal", "-1", "2.5", "--title=-- a title"]),
@@ -71,6 +90,7 @@ def test_keywords_parse_as_the_command_line(options, argv):
     ({"stacked": "yes"}, "True or False"),
     ({"y": ["N", "M"]}, "one value"),
     ({"show": True}, "unexpected keyword"),
+    ({"select": {"A": [1, 2], "B": [3, 4]}}, "one column only"),
 ])
 def test_keyword_errors(options, match):
     with pytest.raises(TypeError, match=match):
@@ -153,26 +173,96 @@ def test_command_line_and_plot_unchanged(make_project, spectra):
     assert outputs == ["spectra_energy_counts_sample_line.png"] and (out / outputs[0]).exists()
 
 
-def _line_commands():
+def _documented_commands():
     root = Path(__file__).resolve().parents[1]
     lines = [line[len("plotipus "):] for line in (root / "docs" / "options.md").read_text().splitlines()
-             if line.startswith("plotipus line ")]
-    for listing in ("examples/input/plots/example_scripts.txt", "examples/gallery/input/plots/gallery_scripts.txt"):
-        lines += [line for line in (root / listing).read_text().splitlines() if line.startswith("line ")]
+             if line.startswith("plotipus ")]
+    for listing in ("input/plots/example_scripts.txt", "gallery/input/plots/gallery_scripts.txt",
+                    "input/tables/example_scripts.txt", "gallery/input/tables/gallery_scripts.txt"):
+        lines += [line for line in (root / "examples" / listing).read_text().splitlines()
+                  if line.split(" ", 1)[0] in api.FUNCTIONS]
     return lines
 
 
 def test_every_documented_command_as_keywords():
-    """Each line command of the docs and the gallery, turned into keywords (as the web gallery's Python tab shows
-    it) and back, parses as the command itself."""
+    """Each command of the docs and the gallery, turned into keywords (as the web gallery's Python tab shows it)
+    and back, parses as the command itself."""
     import shlex
 
-    commands = _line_commands()
-    assert len(commands) > 50
-    parser = line_kind.build_parser()
+    commands = _documented_commands()
+    kinds = {command.split(" ", 1)[0] for command in commands}
+    assert len(commands) > 150 and kinds == set(api.FUNCTIONS)
     for command in commands:
-        tokens = shlex.split(command)[1:]
-        options = api.from_argv("line", tokens)
+        kind, *tokens = shlex.split(command)
+        parser = kind_module(kind).build_parser()
+        options = api.from_argv(kind, tokens)
         data = options.pop("data")
-        argv = ["--datafile", *([data] if isinstance(data, str) else data), *api.to_argv("line", options)]
+        argv = ["--datafile", *([data] if isinstance(data, str) else data), *api.to_argv(kind, options)]
         assert parser.parse_args(argv) == parser.parse_args(tokens), command
+
+
+# --- The other kinds --------------------------------------------------------------------
+
+
+@pytest.fixture
+def events():
+    rng = np.random.default_rng(3)
+    return pd.DataFrame({"Sample": ["A", "B"], "Value": [rng.normal(0, 1, 400), rng.normal(1, 1, 400)],
+                         "Other": [rng.normal(0, 1, 400), rng.normal(0, 2, 400)]})
+
+
+@pytest.mark.parametrize("kind, options", [
+    ("hist", {"x": "Value", "hue": "Sample", "bins": 20}),
+    ("scatter", {"x": "Value", "y": "Other", "hue": "Sample"}),
+    ("map", {"x": "Value", "y": "Other", "bins": 10, "select": {"Sample": "A"}}),
+])
+def test_figure_kinds(make_project, events, kind, options):
+    out = make_project({})
+    result = getattr(plotipus, kind)(events, **options)
+    assert isinstance(result.figure, Figure) and result.paths == [] and not out.exists()
+
+
+def test_cat(make_project):
+    make_project({})
+    frame = pd.DataFrame({"Channel": ["ee", "mm", "em"], "Yield": [3.0, 5.0, 2.0], "YieldError": [0.3, 0.4, 0.2]})
+    assert isinstance(plotipus.cat(frame, x="Channel", y="Yield", kind="bar").figure, Figure)
+
+
+@pytest.fixture
+def moments():
+    rows = [{"Config": config, "Variable": variable, "Value": value, "ValueError": 0.1}
+            for config, scale in (("Low", 1.0), ("High", 2.0)) for variable, value in (("Mean", 15 * scale), ("Std", 5 * scale))]
+    return pd.DataFrame(rows)
+
+
+def test_table_returns_its_text(make_project, moments):
+    out = make_project({})
+    result = plotipus.table(moments, y="Value", facet=["Mean", "Std"], title="Moments")
+    assert isinstance(result, plotipus.Table) and result.paths == [] and not out.parent.exists() or not (out.parent / "tables").exists()
+    assert "\\begin{tabular}" in result.latex and "<table" in result.html
+    assert result.markdown.startswith("**Moments**\n\n| ") and str(result) == result.markdown
+    assert list(result.frame.iloc[:, 0]) == ["High", "Low"] or set(result.frame.iloc[:, 0]) == {"High", "Low"}
+
+
+def test_table_markdown_option_writes_what_python_returns(make_project, moments, tmp_path):
+    make_project({"Moments": moments})
+    result = plotipus.table("Moments", y="Value", facet=["Mean", "Std"], markdown=True, output=tmp_path)
+    suffixes = sorted(p.suffix for p in result.paths)
+    assert suffixes == [".md", ".tex"]
+    files = {p.suffix: p.read_text() for p in result.paths}
+    assert files[".md"] == result.markdown and files[".tex"] == result.latex
+
+
+@pytest.mark.skipif(shutil.which("pdflatex") is None, reason="--pdf compiles with pdflatex")
+def test_table_pdf(make_project, moments, tmp_path):
+    make_project({"Moments": moments})
+    result = plotipus.table("Moments", y="Value", facet=["Mean", "Std"], title="Moments", pdf=True, output=tmp_path)
+    [pdf] = [p for p in result.paths if p.suffix == ".pdf"]
+    assert pdf.read_bytes()[:5] == b"%PDF-"
+
+
+def test_table_pdf_source():
+    from plotipus.kinds.table import pdf_source
+
+    source = pdf_source("\\begin{tabular}{lc}\nA & 1 \\\\\n\\end{tabular}\n")
+    assert source.count("\\begin{tabular}") == 1 and "\\usepackage{amsmath,booktabs}" in source

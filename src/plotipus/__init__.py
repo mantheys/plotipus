@@ -30,7 +30,9 @@ from .plot import (
     plot_data,
 )
 from .project import load_project
-from .api import Plot, PlotipusError, PlotipusWarning, line
+# plotipus.map is not in __all__: "from plotipus import *" would hide the builtin map.
+from .api import Plot, PlotipusError, PlotipusWarning, Table, cat, hist, line, scatter, table
+from .api import map as map
 
 
 def plot(kind, *argv):
@@ -46,10 +48,12 @@ __all__ = [
     "Plot",
     "PlotipusError",
     "PlotipusWarning",
+    "Table",
     "add_centered_suptitle",
     "apply_legend_style",
     "apply_legend_style_clear_of_data",
     "apply_note_to_figure",
+    "cat",
     "create_common_subplots",
     "create_common_two_panel_figure",
     "draw_horizontal_lines",
@@ -57,6 +61,7 @@ __all__ = [
     "format_value",
     "format_with_band",
     "format_with_error",
+    "hist",
     "import_data",
     "line",
     "load_frame",
@@ -66,5 +71,7 @@ __all__ = [
     "registry",
     "save_figure_to_paths",
     "save_frame",
+    "scatter",
     "style",
+    "table",
 ]
