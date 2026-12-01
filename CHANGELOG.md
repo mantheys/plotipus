@@ -16,6 +16,9 @@ a single plot (it was a hairline beside the lower rows).
   progress output is left out. The web gallery's Python tab shows the `line`
   commands as such calls. `plotipus.plot` and the command line are unchanged.
 - The package ships `py.typed` (classifier `Typing :: Typed`).
+- `table --heading TEXT` (a centred line above the tabular), `--footer_rows
+  ROW ...` (LaTeX rows after a `\midrule` at the bottom) and `--flat_header`
+  (one header row when the column group title is empty).
 - Every plot kind is a Python function: `plotipus.scatter`, `hist`, `map` and
   `cat` work as `plotipus.line` does, and `plotipus.table(df, y=...)` returns
   a `Table` (`.frame`, `.latex`, `.html`, `.markdown`, `.paths`) without
