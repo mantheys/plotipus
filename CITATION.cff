@@ -12,7 +12,8 @@ license: MIT
 version: 0.2.0
 date-released: "2026-12-01"
 # the concept DOI (every version); v0.1.0 is 10.5281/zenodo.24044062, v0.0.1 (maintenance
-# release of the pre-redesign code, branch maint/0.0.x) is 10.5281/zenodo.24715590
+# release of the pre-redesign code, branch maint/0.0.x) is 10.5281/zenodo.24715590,
+# v0.2.0 is 10.5281/zenodo.24716416
 doi: 10.5281/zenodo.24044061
 keywords:
   - plotting
