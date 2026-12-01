@@ -7,7 +7,7 @@ such commands. From Python, the same building blocks are importable::
     from plotipus import style, load_frame, plot_data, create_common_subplots
 """
 
-__version__ = "0.1.0"
+__version__ = "0.0.1"
 
 from . import registry, style
 from .format import format_value, format_with_band, format_with_error

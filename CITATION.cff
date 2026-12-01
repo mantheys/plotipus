@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use plotipus, please cite the archived release you used (its Zenodo DOI)."
+title: "plotipus: publication plots and tables from pandas DataFrames, driven by command lists"
+type: software
+authors:
+  - family-names: Manthey
+    given-names: Sergio
+    email: sergio.manthey@gmail.com
+    orcid: "https://orcid.org/0000-0002-9368-9120"
+repository-code: "https://github.com/mantheys/plotipus"
+license: MIT
+version: 0.0.1
+date-released: "2026-12-01"
+# the concept DOI (every version); v0.1.0 is 10.5281/zenodo.24044062. 0.0.1 is the
+# maintenance release of the pre-redesign code (branch maint/0.0.x), with its own version DOI on Zenodo
+doi: 10.5281/zenodo.24044061
+keywords:
+  - plotting
+  - matplotlib
+  - pandas
+  - publication figures
+  - reproducible plots
