@@ -18,7 +18,7 @@ from plotipus.io import import_data, make_name_from_args, read_pickle_frame
 from plotipus.legacy import expand_abbreviations, option_values, rename
 from plotipus.lower import group_difference, operation_series, pairwise, parse_lower
 from plotipus.selection import filter_dataframe
-from plotipus.transforms import combine, edges_from_centers, merge_groups, mirror, rebin_rows
+from plotipus.transforms import combine, edges_from_centers, merge_groups, mirror, mirror_error, rebin_rows
 from plotipus.kinds import line as line_kind
 
 
@@ -278,6 +278,12 @@ def test_transforms():
     x, y = mirror([0, 1, 2], [1, 2, 3])
     np.testing.assert_allclose(x, [0, 1, 2, 3, 4])
     np.testing.assert_allclose(y, [1, 2, 3, 2, 1])
+    np.testing.assert_allclose(mirror_error(np.array([1, 2, 3])), [1, 2, 3, 2, 1])
+    np.testing.assert_allclose(mirror_error(np.array([1, 2, 3]), at_edge=True), [1, 2, 3, 3, 2, 1])
+    low, high = mirror_error([[1, 2], [3, 4]])
+    np.testing.assert_allclose(low, [1, 2, 1])
+    np.testing.assert_allclose(high, [3, 4, 3])
+    assert mirror_error(None) is None
     grid = np.array([0.0, 1.0, 2.0])
     total, error = combine([(grid, np.ones(3), np.ones(3)), (grid, np.ones(3), np.ones(3))], grid, "sum")
     np.testing.assert_allclose(total, 2)
