@@ -84,6 +84,7 @@ from ..transforms import (
     extrapolated_segments,
     merge_groups,
     mirror,
+    mirror_error,
     pick_row,
     project,
     rebin_rows,
@@ -2506,10 +2507,13 @@ def run_by_config(df, args):
                 edges = edges_from_centers(x)
                 if config == args.mirror:
                     x, y = mirror(x, y, at_edge=args.mirror_edge)
+                    error = mirror_error(error, at_edge=args.mirror_edge)
                     edges = np.linspace(x[0] - (x[1] - x[0]) / 2, x[-1] + (x[1] - x[0]) / 2, len(x) + 1)
                 if not np.all(np.diff(edges) > 0):
                     x, y, edges = x[::-1], y[::-1], edges[::-1]
-                    if error is not None and not isinstance(error, list):
+                    if isinstance(error, list):
+                        error = [e[::-1] if e is not None else None for e in error]
+                    elif error is not None:
                         error = error[::-1]
                 if not np.all(np.diff(edges) > 0):
                     unique = np.unique(np.sort(x))
