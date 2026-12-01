@@ -1150,3 +1150,9 @@ plotipus table --datafile Yields -y Counts --hue Particle --variable_name Stage 
 
 (the gallery's `Yields`, J5; the LaTeX writes the intervals as
 $x^{+a}_{-b}$.)
+
+Around the tabular: `--heading TEXT` writes a centred line above it (for a
+table without a caption), `--footer_rows ROW ...` appends LaTeX rows after a
+`\midrule` at the bottom (reference values that are not in the data), and
+`--flat_header` keeps a single header row when the column group title is
+empty.
