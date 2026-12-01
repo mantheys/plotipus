@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-01)
 
 New options; every existing command renders as before, except the colorbar
 of `map --corner`, which is now as tall as the grid and as wide as the bar of
