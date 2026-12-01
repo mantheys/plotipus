@@ -6,7 +6,7 @@
     {"name": "Manthey, Sergio", "orcid": "0000-0002-9368-9120"}
   ],
   "license": "MIT",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "keywords": ["plotting", "matplotlib", "pandas", "publication figures", "reproducible plots"],
   "related_identifiers": [
     {"identifier": "https://github.com/mantheys/plotipus", "relation": "isSupplementTo", "scheme": "url"}
