@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Packaging metadata for PyPI: the license is an SPDX expression
+  (`license = "MIT"`, `license-files`; the TOML table form is deprecated and
+  setuptools stops building it after 2027-02-18), so the build now needs
+  `setuptools>=77`; the package lists its homepage, docs, changelog and issue
+  tracker URLs and its classifiers.
+
 ## 0.2.0 (2026-12-01)
 
 New options; every existing command renders as before, except the colorbar
