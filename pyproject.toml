@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,10 +7,18 @@ name = "plotipus"
 version = "0.2.0"
 description = "Publication plots and tables from pickled pandas DataFrames, driven by command lists"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Sergio Manthey", email = "sergio.manthey@gmail.com" }]
 requires-python = ">=3.10"
-classifiers = ["Typing :: Typed"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Scientific/Engineering :: Visualization",
+    "Typing :: Typed",
+]
 dependencies = [
     "numpy",
     "pandas",
@@ -20,6 +28,12 @@ dependencies = [
     "jinja2",
     "tomli; python_version < '3.11'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/mantheys/plotipus"
+Documentation = "https://github.com/mantheys/plotipus/tree/main/docs"
+Changelog = "https://github.com/mantheys/plotipus/blob/main/CHANGELOG.md"
+Issues = "https://github.com/mantheys/plotipus/issues"
 
 [project.optional-dependencies]
 yaml = ["pyyaml"]
