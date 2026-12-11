@@ -1839,9 +1839,10 @@ def _draw_lower(ax, spec, series, args, comparable, comparable_values, colors):
             reference = members[min(args.reference, len(members) - 1)]
             other = members[args.lower_line_index]
             values = pairwise(reference.y, other.y, spec.name)
-            linestyle = resolve_linestyle(hdx, args, n_total=len(hues))
-            out.append(_lower_series(reference.x, values, None, other.color, linestyle,
-                                     label if hdx == 0 else None, resolve_linewidth(hdx, args, len(hues))))
+            # one difference per hue, identified by its colour: a solid line of the hue's width. The linestyle cycle
+            # gave each hue a different dash pattern, which in the lower panel read as one of the compared styles.
+            out.append(_lower_series(reference.x, values, None, other.color, "-",
+                                     label if hdx == 0 else None, reference.linewidth))
     else:
         for members in by_comparable.values():
             x, aligned = _aligned(members)
