@@ -1245,3 +1245,203 @@ def test_posterior_corner_points_outside(make_project, capsys):
     capsys.readouterr()
     assert not map_kind.main(["--datafile", "Chains", "--corner", "P", "Q", "--corner_points"])
     assert "--corner_points" in capsys.readouterr().out
+
+
+# --- Sections of a Delta-chi2 map and refined contours (T25.29) ------------------------
+
+
+RHO = 0.6
+
+
+def _correlated(size=41, half=4.0, scale=(1.0, 1.0), centre=(0.0, 0.0), floor=0.0):
+    """(x^2 - 2 rho x y + y^2) / (1 - rho^2) on a grid of ``size`` points out to ``half`` sigmas."""
+    u = np.linspace(-half, half, size)
+    xx, yy = np.meshgrid(u, u)
+    chi2 = (xx**2 - 2 * RHO * xx * yy + yy**2) / (1 - RHO**2) + floor
+    return u * scale[0] + centre[0], u * scale[1] + centre[1], chi2
+
+
+def _correlated_frame(count=1, **kwargs):
+    x, y, z = _correlated(**kwargs)
+    return pd.DataFrame([{"Set": f"S{i}", "XGrid": x, "YGrid": y, "ZGrid": z} for i in range(count)])
+
+
+def _map(make_project, frame, *argv):
+    make_project({"Maps": frame})
+    figures = _capture()
+    outputs = map_kind.main(["--datafile", "Maps", "-x", "XGrid", "-y", "YGrid", "-z", "ZGrid", *argv])
+    return figures[-1].axes[0] if outputs else None
+
+
+def _curves(ax):
+    return {line.get_label(): line for line in ax.get_lines() if len(line.get_xdata()) > 2}
+
+
+def _contour_heights(ax):
+    """Full height (low, high) of the first level of every contour set."""
+    sets = [c for c in ax.collections if type(c).__name__ == "QuadContourSet" and not c.filled]
+    return [(np.concatenate(c.allsegs[0])[:, 1].min(), np.concatenate(c.allsegs[0])[:, 1].max()) for c in sets]
+
+
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_section_interval_is_the_conditional_one(axis):
+    # The axes as in the use case: sin^2(theta) of order 0.1, Dm2 of order 1e-5.
+    grid = _correlated(scale=(0.02, 5e-6), centre=(0.304, 6e-5))
+    fixed, (centre, sigma) = (0.304, (6e-5, 5e-6)) if axis == "x" else (6e-5, (0.304, 0.02))
+    section = map_kind.Section(*grid, axis, fixed)
+    for n in (1, 2):
+        ((low, high),) = section.intervals(n**2)
+        assert (low - centre) / sigma == pytest.approx(-0.8 * n, abs=1e-4)
+        assert (high - centre) / sigma == pytest.approx(0.8 * n, abs=1e-4)
+    assert section.best == pytest.approx(centre, rel=1e-4) and section.offset == pytest.approx(0, abs=1e-6)
+    assert np.sqrt(section(centre + 2 * sigma)[0]) == pytest.approx(2 / 0.8, rel=1e-4)
+
+
+def test_section_away_from_the_best_fit_counts_from_its_own_minimum():
+    section = map_kind.Section(*_correlated(), "x", 1.03)  # between grid points
+    assert section.values.min() == pytest.approx(0, abs=1e-4)
+    assert section.best == pytest.approx(RHO * 1.03, abs=1e-4)
+    assert section.offset == pytest.approx(1.03**2, abs=1e-3)
+    ((low, high),) = section.intervals(1)
+    assert high - low == pytest.approx(1.6, abs=1e-4)
+
+
+def test_section_of_reversed_and_meshed_grids():
+    x, y, z = _correlated()
+    straight = map_kind.Section(x, y, z, "x", 0.5)
+    for grid in ((x[::-1], y, z[:, ::-1]), (*np.meshgrid(x, y), z)):
+        assert np.allclose(map_kind.Section(*grid, "x", 0.5).values, straight.values)
+
+
+def test_section_open_and_separate_intervals():
+    section = map_kind.Section(*_correlated(half=2.0), "x", 0.0)
+    assert section.intervals(4)[0][0] == pytest.approx(-1.6, abs=1e-4)
+    assert section.intervals(9) == [(None, None)]  # 2.4 sigma: both ends leave the grid
+    x, y = np.linspace(-1, 1, 11), np.linspace(-3, 3, 61)
+    two = np.tile(((np.abs(y) - 2) / 0.5)[:, None] ** 2, (1, 11))
+    pieces = map_kind.Section(x, y, two, "x", 0.0).intervals(1)
+    assert np.allclose(pieces, [(-2.5, -1.5), (1.5, 2.5)], atol=1e-3)  # never merged
+
+
+def test_section_figure(make_project, capsys):
+    ax = _map(make_project, _correlated_frame(), "--section", "x=0", "--vertical", "2", "9", "--labelx", r"$\theta$ (rad)")
+    (line,) = _curves(ax).values()
+    assert np.allclose(line.get_ydata(), (line.get_xdata() / 0.8) ** 2, atol=1e-6)
+    assert ax.get_ylabel() == r"$\Delta\chi^2$ at $\theta$ = 0 rad" and ax.get_xlabel() == "YGrid"
+    levels = [line.get_ydata()[0] for line in ax.get_lines() if len(set(line.get_ydata())) == 1]
+    assert levels == [1, 4, 9]
+    assert [t.get_text() for t in ax.texts] == [r"$1\sigma$", r"$2\sigma$", r"$3\sigma$"]
+    out = capsys.readouterr().out
+    assert "1σ: -0.8 to 0.8" in out and "√Δχ² at 2: 2.50" in out and "√Δχ² at 9: outside the grid" in out
+    assert "misses the best fit" not in out
+
+
+def test_section_prints_open_intervals_and_the_offset(make_project, capsys):
+    _map(make_project, _correlated_frame(half=2.0), "--section", "x=1")
+    out = capsys.readouterr().out
+    assert "2σ: -1 to open" in out and "3σ: -1.8 to open" in out and "Δχ² = 1.00 above it" in out
+
+
+def test_section_of_the_sum_is_narrower_by_root_two(make_project, capsys):
+    ax = _map(make_project, _correlated_frame(2), "--section", "x=0", "--contour_hue", "Set", "--combine_op", "squared_sum",
+              "--combined_label", "Sum")
+    curves = _curves(ax)
+    assert list(curves) == ["S0", "S1", "Sum"]
+    assert curves["S0"].get_color() != curves["S1"].get_color()
+    assert np.allclose(curves["Sum"].get_ydata(), 2 * curves["S0"].get_ydata())
+    assert f"1σ: {-0.8 / 2**0.5:.4g} to {0.8 / 2**0.5:.4g}" in capsys.readouterr().out
+    ax = _map(make_project, _correlated_frame(2), "--section", "x=0", "--contour_hue", "Set", "--combine_op", "squared_sum",
+              "--combined_contours_only")
+    assert list(_curves(ax)) == ["Combined"]
+
+
+def test_section_of_significance_maps(make_project):
+    frame = _correlated_frame()
+    frame["ZGrid"] = [np.sqrt(z) for z in frame["ZGrid"]]
+    ax = _map(make_project, frame, "--section", "y=0", "--contour_level_mode", "z_values", "--labelz", "Significance")
+    (line,) = _curves(ax).values()
+    assert np.allclose(line.get_ydata(), (line.get_xdata() / 0.8) ** 2, atol=1e-6)
+    assert ax.get_ylabel() == r"$\Delta\chi^2$ at YGrid = 0"
+
+
+def test_section_ranges_follow_the_data_axes(make_project):
+    ax = _map(make_project, _correlated_frame(), "--section", "x=0", "--rangey", "-2", "2", "--rangex", "-1", "1",
+              "--rangez", "0", "5")
+    assert ax.get_xlim() == (-2, 2) and ax.get_ylim() == (0, 5)
+    assert [t.get_text() for t in ax.texts] == [r"$1\sigma$", r"$2\sigma$"]
+
+
+def test_section_option_errors(make_project, capsys):
+    for argv, message in ((["--section", "x=0", "--contour_dof", "2"], "drop --contour_dof 2"),
+                          (["--section", "x=0", "--contour"], "drop --contour"),
+                          (["--contour_section", "x=0"], "apply to the contours of a map"),
+                          (["--contour_refine", "3"], "apply to the contours of a map")):
+        assert _map(make_project, _correlated_frame(), *argv) is None
+        assert message in " ".join(capsys.readouterr().out.split())
+    for argv in (["--section", "z=1"], ["--section", "x"], ["--section", "x=nan"], ["--contour", "--contour_refine", "0"]):
+        with pytest.raises(SystemExit):
+            _map(make_project, _correlated_frame(), *argv)
+    _map(make_project, _correlated_frame(), "--section", "x=7")
+    assert "lies outside the grid" in " ".join(capsys.readouterr().out.split())
+
+
+def test_contour_height_is_the_profile_interval(make_project):
+    ax = _map(make_project, _correlated_frame(), "--contour", "--contour_dof", "1", "--contour_refine", "5",
+              "--contour_section", "x=0")
+    ((low, high),) = _contour_heights(ax)
+    assert (low, high) == (pytest.approx(-1, abs=0.01), pytest.approx(1, abs=0.01))
+    (mark,) = _best_fit(ax)
+    (bar,) = [s for c in mark.lines[2] for s in c.get_segments() if np.ptp(s[:, 1]) > 0]
+    assert np.allclose(sorted(bar[:, 1]), [-1, 1], atol=0.01)
+    (line,) = [li for li in ax.get_lines() if list(li.get_xdata()) == [0, 0] and li.get_linestyle() == "--"]
+    assert line.get_linewidth() == 1
+
+
+def test_contours_of_the_sum_are_narrower_by_root_two(make_project):
+    ax = _map(make_project, _correlated_frame(2), "--contour", "--contour_dof", "1", "--contour_refine", "5",
+              "--contour_hue", "Set", "--combine_op", "squared_sum")
+    single, _, combined = (high - low for low, high in _contour_heights(ax))
+    assert single / combined == pytest.approx(2**0.5, rel=0.01)
+
+
+def test_refining_keeps_the_grid_values(make_project):
+    x, y, z = _correlated(size=9)
+    fine_x, fine_y, fine = map_kind.refine_grid(x, y, z, 4)
+    assert fine.shape == (33, 33)
+    assert np.allclose(fine_x[::4], x) and np.allclose(fine_y[::4], y) and np.array_equal(fine[::4, ::4], z)
+    xx, yy = np.meshgrid(fine_x, fine_y)
+    assert np.allclose(fine, (xx**2 - 2 * RHO * xx * yy + yy**2) / (1 - RHO**2), atol=1e-8)
+
+
+def test_refining_joins_a_valley_as_narrow_as_the_grid(make_project):
+    x = y = np.linspace(-1, 1, 21)
+    xx, yy = np.meshgrid(x, y)
+    frame = pd.DataFrame([{"XGrid": x, "YGrid": y, "ZGrid": ((yy - 0.9 * xx) / 0.05) ** 2 + (xx / 0.6) ** 2}])
+    pieces = []
+    for factor in ("1", "10"):
+        ax = _map(make_project, frame, "--contour", "--contour_dof", "1", "--contour_sigmas", "1", "--contour_refine", factor)
+        (lines,) = [c for c in ax.collections if type(c).__name__ == "QuadContourSet"]
+        pieces.append(len(lines.allsegs[0]))
+    assert pieces[0] > 1 and pieces[1] == 1
+
+
+@pytest.mark.parametrize("option", ["--contour_smoothing_sigma", "--background_smoothing_sigma"])
+def test_smoothed_map_keeps_its_contours(make_project, monkeypatch, option):
+    drawn = []
+    outlines = map_kind.draw_outlines
+    monkeypatch.setattr(map_kind, "draw_outlines", lambda ax, x, y, image, *a, **k: drawn.append(image) or outlines(ax, x, y, image, *a, **k))
+    # 0.8 sigma per bin: the filter raises the minimum above the 1 sigma level.
+    frame = _correlated_frame(2, size=11)
+    ax = _map(make_project, frame, "--contour", "--contour_dof", "1", option, "1", "--contour_hue", "Set",
+              "--combine_op", "squared_sum")
+    assert map_kind._smooth(frame["ZGrid"][0], 1).min() > 1
+    assert len(drawn) == 3 and all(image.min() == 0 for image in drawn)
+    assert all(high > low for low, high in _contour_heights(ax))
+
+
+def test_unsmoothed_map_is_drawn_as_stored():
+    args = map_kind.build_parser().parse_args(["--datafile", "M", "-x", "X", "-y", "Y", "-z", "Z", "--contour"])
+    x, y, z = _correlated(floor=0.7)
+    assert np.array_equal(map_kind.drawn_map(x, y, z, args)[2], z)
+    args.contour_level_mode, args.contour_smoothing_sigma = "z_values", 1
+    assert map_kind.drawn_map(x, y, z, args)[2].min() > 0.7  # a significance map is not re-centred

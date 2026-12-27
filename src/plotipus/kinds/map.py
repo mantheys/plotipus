@@ -13,13 +13,16 @@ Three inputs, one row per panel (panels from ``--variables`` or ``--hue``):
   the best fit (a point with its 1-sigma profile intervals on a Delta-chi2
   map, else a ``+``) and an optional background image, optionally combined
   bin by bin (``--combine_op squared_sum``) and projected to another exposure
-  (``--project``). Defaults come from the style's ``contours`` section.
+  (``--project``). Defaults come from the style's ``contours`` section;
+* sections (``--section x=VALUE``): the same maps as 1D Δχ² curves against the
+  other parameter, at that fixed value.
 
 Colours given as ``cycle`` (the matplotlib colour cycle) or as the name of a
 list/dict style mapping are palettes: successive contour levels take
 successive palette colours.
 """
 
+import argparse
 import copy
 import json
 import os
@@ -79,6 +82,28 @@ _NOTICES_SHOWN = set()
 
 
 # --- Arguments ---------------------------------------------------------------------
+
+
+def _section_value(text):
+    """('x', 0.304) for 'x=0.304' (--section, --contour_section)."""
+    axis, _, value = str(text).partition("=")
+    try:
+        axis, value = axis.strip().lower(), float(value)
+    except ValueError:
+        value = np.nan
+    if axis not in ("x", "y") or not np.isfinite(value):
+        raise argparse.ArgumentTypeError(f"expected x=VALUE or y=VALUE, got {text!r}")
+    return axis, value
+
+
+def _refinement(text):
+    try:
+        factor = int(text)
+    except ValueError:
+        factor = 0
+    if factor < 1:
+        raise argparse.ArgumentTypeError(f"expected a whole number of 1 or more, got {text!r}")
+    return factor
 
 
 def build_parser():
@@ -228,6 +253,17 @@ def build_parser():
     add("--contour", action="store_true", default=False,
         help="Contour mode: sigma contours of each config/name map (-z) over a background image; without -z, "
         "the regions holding the sigma fractions of the points over their 2D histogram.")
+    add("--section", type=_section_value, default=None, metavar="x=VALUE",
+        help="With -z, instead of the 2D map: delta-chi2 against the other parameter at this fixed value of x (or "
+        "y=VALUE), one curve per map (the maps, colours and combinations of --contour), above the section's own "
+        "minimum, with a line at n^2 for each --contour_sigmas (1 degree of freedom). Prints the intervals of each "
+        "curve and sqrt(delta-chi2) at each --vertical. --labelx/--labely and --rangex/--rangey still name the "
+        "data's x and y; --labelz and --rangez are the delta-chi2 axis.")
+    add("--contour_section", type=_section_value, default=None, metavar="x=VALUE",
+        help="With --contour -z: a thin dashed line across the contours at the fixed value of --section.")
+    add("--contour_refine", type=_refinement, default=1, metavar="N",
+        help="With --contour -z: interpolate each map (bicubic) onto a grid N times finer before contouring, so that a "
+        "valley as narrow as the grid spacing does not break into islands (default 1: the grid as it is).")
     add("--contour_hue", type=str, default=None, metavar="COLUMN",
         help="With -z: overlay the map of each value of COLUMN in every panel, one colour and legend entry each "
         "(several datasets in one file, as several --configs would be); --combine_op adds them up.")
@@ -256,7 +292,8 @@ def build_parser():
     add("--contour_smoothing_sigma", type=float, default=0.0, help="Gaussian smoothing of the maps before contouring "
         "(in bins; without -z, default 1).")
     add("--background_smoothing_sigma", type=float, default=0.0, help="Gaussian smoothing of the background image.")
-    add("--contour_min_vertices", type=int, default=0, help="Drop contour pieces with fewer vertices.")
+    add("--contour_min_vertices", type=int, default=0,
+        help="Drop contour pieces with fewer vertices (counted on the grid before --contour_refine).")
     add("--background", default=None, choices=["all", "combined", "first", "none"],
         help="Background image: sum of all maps, the combined map, the first map or none (default: style "
         "contours.background, none). Delta-chi2 backgrounds are clipped at the outermost level.")
@@ -2382,7 +2419,7 @@ def draw_outlines(ax, x, y, image, levels, hues, linestyles, width, alpha, args,
     written on its line (``labels``, one per level)."""
     lines = ax.contour(x, y, image, levels=levels, colors=hues, linestyles=linestyles,
                        linewidths=width, alpha=alpha, zorder=zorder)
-    _filter_vertices(lines, args.contour_min_vertices)
+    _filter_vertices(lines, args.contour_min_vertices * args.contour_refine)
     if args.contour_labels and labels and args.contour_label_pos:
         _placed_contour_labels(ax, lines, labels, hues, args, zorder)
     elif args.contour_labels and labels:
@@ -2493,13 +2530,15 @@ def draw_background(ax, fig, x, y, z, args, rows, levels):
     level (blank beyond it) and their colour bar is labelled delta-chi2. The
     colorbar is drawn with the figure's others (:func:`draw_colorbars`)."""
     image = _smooth(z, args.background_smoothing_sigma)
-    if args.logz:
-        image = np.ma.masked_less_equal(image, 0)
     rangez = args.rangez
     delta_chi2 = args.contour_level_mode == "sigma_probability" and bool(levels)
+    if delta_chi2 and args.background_smoothing_sigma > 0:
+        # Smoothing raises the minimum; the clipping level does not move with it.
+        image = image - (np.nanmin(image) - np.nanmin(z))
     if rangez is None and delta_chi2:
         rangez = [None, max(levels)]
     if args.logz:
+        image = np.ma.masked_less_equal(image, 0)
         norm = LogNorm(vmin=rangez[0], vmax=rangez[1]) if rangez is not None else LogNorm()
     else:
         norm = Normalize(vmin=rangez[0], vmax=rangez[1]) if rangez is not None else None
@@ -2649,9 +2688,11 @@ def _items(subset, projected, args, configs, names):
     return items
 
 
-def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, names, hue, colors):
-    """Draw one contour panel; returns its (x, y) extent or None. ``colors``
-    is the figure's :class:`ColorAllocator`."""
+def contour_maps(subset, projected, args, configs, names, hue, colors):
+    """The maps of one panel, for the contours and the sections: ``(payloads,
+    reference, background, combined)``, a dict (x, y, z, color, linestyle,
+    label) per map, their common (x, y) axes, the plain sum of the maps and
+    their combination. ``colors`` is the figure's :class:`ColorAllocator`."""
     config_color = style.get_mapping_dict("config_color") or {}
     config_line = style.get_mapping_dict("config_line") or {}
     payloads, reference, background, combined = [], None, None, None
@@ -2699,7 +2740,7 @@ def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, nam
         payloads.append({"x": x, "y": y, "z": z, "color": color, "linestyle": linestyle, "label": label})
 
     if not payloads or reference is None:
-        return None
+        return [], None, None, None
     if args.combine_op == "squared_sum":
         if args.contour_level_mode == "sigma_probability":
             # Re-centre the summed delta-chi2 on the joint best fit.
@@ -2710,7 +2751,83 @@ def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, nam
             combined = np.sqrt(combined)
     else:
         combined = background
+    return payloads, reference, background, combined
 
+
+def _smoothed(z, args):
+    """The map as the contours see it: background, then contour smoothing."""
+    return _smooth(_smooth(z, args.background_smoothing_sigma), args.contour_smoothing_sigma)
+
+
+def grid_vectors(x, y, z):
+    """The x and y axes of a gridded map as increasing 1D vectors, and the map
+    (y, x) in that order."""
+    x, y, z = (np.asarray(v, dtype=float) for v in (x, y, z))
+    if x.ndim == 2:
+        if not (np.allclose(x, x[:1], rtol=1e-9, atol=0) and np.allclose(y, y[:, :1], rtol=1e-9, atol=0)):
+            raise ValueError("interpolation needs a rectangular x/y grid.")
+        x, y = x[0], y[:, 0]
+    columns, rows = np.argsort(x), np.argsort(y)
+    x, y, z = x[columns], y[rows], z[np.ix_(rows, columns)]
+    if min(x.size, y.size) < 2 or not (np.diff(x) > 0).all() or not (np.diff(y) > 0).all():
+        raise ValueError("interpolation needs two or more different values on each axis of the grid.")
+    if not np.isfinite(z).all():
+        raise ValueError("interpolation needs a map without empty cells (see --nan_fill).")
+    return x, y, z
+
+
+def map_spline(x, y, z):
+    """``f(xs, ys)``: the bicubic spline through the map (:func:`grid_vectors`)
+    on the grid of two vectors, as (y, x). Both axes are rescaled to 0-1: the
+    spline's knots are ill-conditioned on an axis of order 1e-5."""
+    from scipy.interpolate import RectBivariateSpline
+
+    def unit(values, axis):
+        return (np.atleast_1d(np.asarray(values, dtype=float)) - axis[0]) / (axis[-1] - axis[0])
+
+    spline = RectBivariateSpline(unit(y, y), unit(x, x), z, kx=min(3, y.size - 1), ky=min(3, x.size - 1), s=0)
+    return lambda xs, ys: spline(unit(ys, y), unit(xs, x))
+
+
+def _subdivide(axis, factor):
+    """``axis`` with every step cut into ``factor``, keeping its values."""
+    return np.interp(np.arange((axis.size - 1) * factor + 1) / factor, np.arange(axis.size), axis)
+
+
+def refine_grid(x, y, z, factor):
+    """The map interpolated onto a grid ``factor`` times finer
+    (--contour_refine), equal to the original at its grid points."""
+    x, y, z = grid_vectors(x, y, z)
+    fine_x, fine_y = _subdivide(x, factor), _subdivide(y, factor)
+    fine = map_spline(x, y, z)(fine_x, fine_y)
+    fine[::factor, ::factor] = z
+    return fine_x, fine_y, fine
+
+
+def drawn_map(x, y, z, args):
+    """The (x, y, image) that is contoured: smoothed, then refined. The levels
+    of a Delta-chi2 map count from its minimum, which smoothing raises and a
+    refined grid can find lower than any grid point, so it is subtracted."""
+    delta_chi2 = args.contour_level_mode == "sigma_probability"
+    image = _smoothed(z, args)
+    if delta_chi2 and max(args.background_smoothing_sigma, args.contour_smoothing_sigma) > 0:
+        image = image - np.nanmin(image)
+    if args.contour_refine > 1:
+        try:
+            fine_x, fine_y, fine = refine_grid(x, y, image, args.contour_refine)
+        except ValueError as error:
+            rprint(f"[yellow]Warning:[/yellow] --contour_refine is ignored: {error}")
+            return x, y, image
+        return fine_x, fine_y, fine + (np.min(image) - np.min(fine) if delta_chi2 else 0.0)
+    return x, y, image
+
+
+def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, names, hue, colors):
+    """Draw one contour panel; returns its (x, y) extent or None. ``colors``
+    is the figure's :class:`ColorAllocator`."""
+    payloads, reference, background, combined = contour_maps(subset, projected, args, configs, names, hue, colors)
+    if not payloads:
+        return None
     bx, by = reference
     levels = contour_levels(args.contour_sigmas, args.contour_level_mode, args.contour_dof)
     if args.background == "all":
@@ -2723,7 +2840,6 @@ def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, nam
     # Each contour set: filled bands (best fit outwards), outlines per level, a '+' at the minimum.
     sets, best = [], []
     labels = sigma_labels(levels, args.contour_sigmas, args.contour_level_mode, args.contour_dof, args.contour_label)
-    smooth = lambda z: _smooth(_smooth(z, args.background_smoothing_sigma), args.contour_smoothing_sigma)  # noqa: E731
 
     def draw_set(x, y, image, color, label, linestyle, width, alpha, zorder, offset=0, palette_colors=False):
         hues = band_hues(color, len(levels), offset)
@@ -2745,14 +2861,14 @@ def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, nam
 
     if not args.combined_contours_only and levels:
         for p in payloads:
-            draw_set(p["x"], p["y"], smooth(p["z"]), p["color"], p["label"], p["linestyle"],
+            draw_set(*drawn_map(p["x"], p["y"], p["z"], args), p["color"], p["label"], p["linestyle"],
                      args.contour_linewidth, args.contour_alpha, zorder=5)
 
     if args.combine_op == "squared_sum" and levels:
         colors = palette(args.combined_color)
         # Shift the palette per panel so panels do not all start at one colour.
         offset = 0 if args.unified_colors or not colors else panel_idx % len(colors)
-        draw_set(bx, by, smooth(combined), args.combined_color, args.combined_label, args.combined_linestyle,
+        draw_set(*drawn_map(bx, by, combined, args), args.combined_color, args.combined_label, args.combined_linestyle,
                  _combined_width(args), args.combined_alpha, zorder=6, offset=offset, palette_colors=bool(colors))
 
     if args.contour_labels:
@@ -2767,6 +2883,149 @@ def draw_contour_panel(ax, fig, panel_idx, subset, projected, args, configs, nam
     ax._contour_handles = handles
     xs, ys = np.asarray(bx, dtype=float), np.asarray(by, dtype=float)
     return [float(np.nanmin(xs)), float(np.nanmax(xs))], [float(np.nanmin(ys)), float(np.nanmax(ys))]
+
+
+# --- Sections: Delta-chi2 of one parameter at a fixed value of the other --------------------
+
+
+class Section:
+    """The Delta-chi2 of a map along one axis at a fixed value of the other
+    (``axis``), above its own minimum: ``positions`` and ``values`` are a dense
+    sampling, a call evaluates it anywhere on the grid. ``offset`` is how far
+    the section's minimum lies above the map's."""
+
+    def __init__(self, x, y, z, axis, value):
+        x, y, z = grid_vectors(x, y, z)
+        fixed, scanned = (x, y) if axis == "x" else (y, x)
+        if not fixed[0] <= value <= fixed[-1]:
+            raise ValueError(f"{axis}={value:g} lies outside the grid ({fixed[0]:g} to {fixed[-1]:g}).")
+        spline = map_spline(x, y, z)
+        self._height = lambda at: np.ravel(spline(value, at) if axis == "x" else spline(at, value))
+        self.positions = _subdivide(scanned, int(np.ceil(2000 / (scanned.size - 1))))
+        heights = self._height(self.positions)
+        self.best, self.minimum = self._lowest(heights)
+        self.values = np.maximum(heights - self.minimum, 0.0)
+        # The map's minimum on a finer grid, as --contour_refine would find it.
+        factor = int(np.clip(1500 // max(z.shape), 1, 10))
+        self.offset = self.minimum - min(self.minimum, refine_grid(x, y, z, factor)[2].min())
+
+    def _lowest(self, heights):
+        from scipy.optimize import minimize_scalar
+
+        i = int(np.argmin(heights))
+        low, high = self.positions[max(i - 1, 0)], self.positions[min(i + 1, heights.size - 1)]
+        fit = minimize_scalar(lambda t: self._height(low + t * (high - low))[0], bounds=(0, 1), method="bounded")
+        if fit.fun < heights[i]:
+            return low + fit.x * (high - low), float(fit.fun)
+        return self.positions[i], float(heights[i])
+
+    def __call__(self, at):
+        return np.maximum(self._height(at) - self.minimum, 0.0)
+
+    def intervals(self, level):
+        """The pieces where Delta-chi2 <= ``level``, as (low, high); None for
+        an end that leaves the grid."""
+        from scipy.optimize import brentq
+
+        inside = np.concatenate(([False], self.values <= level, [False])).astype(int)
+        starts, ends = np.flatnonzero(np.diff(inside) == 1), np.flatnonzero(np.diff(inside) == -1) - 1
+
+        def crossing(a, b):
+            low, high = self.positions[a], self.positions[b]
+            excess = lambda t: self._height(low + t * (high - low))[0] - self.minimum - level  # noqa: E731
+            if excess(0) * excess(1) >= 0:  # the curve touches the level at a sampled point
+                return low if abs(excess(0)) < abs(excess(1)) else high
+            return low + brentq(excess, 0, 1) * (high - low)
+
+        return [(crossing(a - 1, a) if a > 0 else None, crossing(b, b + 1) if b < self.positions.size - 1 else None)
+                for a, b in zip(starts, ends)]
+
+
+def _value_text(value):
+    """'0.304', or '$7.54\\times10^{-5}$' where %g needs an exponent."""
+    mantissa, _, exponent = f"{value:.6g}".partition("e")
+    return f"${mantissa}\\times10^{{{int(exponent)}}}$" if exponent else mantissa
+
+
+def section_text(label, value):
+    """The fixed parameter of a section: 'sin2 = 0.304', with the label's unit
+    after the value."""
+    name, unit = _split_unit(label)
+    return f"{name} = {_value_text(value)}" + (f" {unit}" if unit else "")
+
+
+def print_section(section, label, sigmas, references):
+    """The intervals of one curve and sqrt(Delta-chi2) at the --vertical values."""
+    print(f"  {label}: minimum at {section.best:.4g}")
+    if section.offset > 0.005:
+        print(f"    the fixed value misses the best fit of the map: this minimum is Δχ² = {section.offset:.2f} above it")
+    for sigma in sigmas:
+        ends = ["open" if piece == (None, None) else " to ".join("open" if end is None else f"{end:.4g}" for end in piece)
+                for piece in section.intervals(sigma**2)]
+        print(f"    {sigma:g}σ: {' and '.join(ends)}")
+    for reference in references:
+        inside = section.positions[0] <= reference <= section.positions[-1]
+        text = f"{np.sqrt(section(reference)[0]):.2f}" if inside else "outside the grid"
+        print(f"    √Δχ² at {reference:g}: {text}")
+
+
+def draw_section_panel(ax, fig, panel_idx, subset, projected, args, configs, names, hue, colors):
+    """Draw the --section curves of one panel; returns its extent like
+    :func:`draw_contour_panel` (scanned parameter, Delta-chi2) or None."""
+    payloads, reference, _, combined = contour_maps(subset, projected, args, configs, names, hue, colors)
+    if not payloads:
+        return None
+    axis, value = args.section
+    curves = []
+    if not args.combined_contours_only:
+        curves = [dict(p, width=args.contour_linewidth, alpha=args.contour_alpha, zorder=6) for p in payloads]
+    if args.combine_op == "squared_sum":
+        hues = palette(args.combined_color)
+        offset = 0 if args.unified_colors or not hues else panel_idx % len(hues)
+        curves.append({"x": reference[0], "y": reference[1], "z": combined, "label": args.combined_label,
+                       "color": band_hues(args.combined_color, 1, offset)[0], "linestyle": args.combined_linestyle,
+                       "width": _combined_width(args), "alpha": args.combined_alpha, "zorder": 6.5})
+
+    sigmas = sorted({float(s) for s in args.contour_sigmas if np.isfinite(s) and s > 0})
+    scanned = args.y if axis == "x" else args.x
+    print(f"Section at {args.x if axis == 'x' else args.y} = {value:g}, Δχ² of {scanned} (1 dof)"
+          + (f", {hue}" if hue is not None else "") + ":")
+    handles, ends = [], []
+    for curve in curves:
+        image = _smoothed(curve["z"], args)
+        if args.contour_level_mode == "z_values":
+            image = np.square(image)
+        try:
+            section = Section(curve["x"], curve["y"], image, axis, value)
+        except ValueError as error:
+            rprint(f"[red]Error:[/red] --section: {error}")
+            continue
+        handles += ax.plot(section.positions, section.values, color=curve["color"], linestyle=curve["linestyle"] or "-",
+                           linewidth=curve["width"], alpha=curve["alpha"], zorder=curve["zorder"], label=curve["label"])
+        ends += [section.positions[0], section.positions[-1]]
+        print_section(section, curve["label"], sigmas, args.vertical or [])
+    if not handles:
+        return None
+    # A lone curve that no option names needs no legend.
+    named = len(handles) > 1 or args.combine_op or args.contour_hue or args.configs or args.names
+    ax._contour_handles = handles if named else []
+    return [min(ends), max(ends)], [0.0, 1.15 * max(sigmas) ** 2 if sigmas else max(h.get_ydata().max() for h in handles)]
+
+
+def draw_sigma_lines(ax, args, label_pos):
+    """The Delta-chi2 = n^2 lines of a section, within its y range, labelled
+    at the right (``label_pos`` None: no labels)."""
+    low, high = sorted(ax.get_ylim())
+    sigmas = [s for s in sorted({float(s) for s in args.contour_sigmas}) if low <= s**2 <= high]
+    draw_horizontal_lines(ax, [s**2 for s in sigmas], styles=[":"], fontsize=style.linelabelfontsize,
+                          labels=[f"${s:g}\\sigma$" for s in sigmas] if label_pos else None, label_pos=label_pos)
+
+
+def draw_contour_section(ax, args, color):
+    """--contour_section: a thin dashed line at the fixed value of a section."""
+    axis, value = args.contour_section
+    draw = draw_vertical_lines if axis == "x" else draw_horizontal_lines
+    draw(ax, [value], styles=["--"], colors=[color])
 
 
 def draw_contour_shapes(ax, args, color):
@@ -2802,6 +3061,12 @@ def draw_contour_figure(df, args):
     if args.density and args.contour_level_mode == "sigma_probability":
         rprint("[red]Error:[/red] --density destroys the delta-chi2 scale of --contour_level_mode sigma_probability.")
         return None
+    if args.section is not None:
+        # One parameter is fixed: always 1 degree of freedom, and no background image.
+        args.contour_dof, args.background = 1, "none"
+        ignored = [f"--{key}" for key in ("point", "square", "line", "diagonal") if getattr(args, key, None)]
+        if ignored:
+            rprint(f"[yellow]Warning:[/yellow] {', '.join(ignored)}: positions in the 2D map, not drawn on a --section.")
     resolve_contour_options(args)
     if args.combined_contours_only and args.combine_op != "squared_sum":
         rprint("[yellow]Warning:[/yellow] --combined_contours_only requires --combine_op squared_sum; ignoring the flag.")
@@ -2858,7 +3123,8 @@ def draw_contour_figure(df, args):
                     proj = proj[proj["Variable"] == variable]
                 if hue is not None and args.iterable in proj.columns:
                     proj = proj[proj[args.iterable] == hue]
-            extent = draw_contour_panel(ax, fig, panel_idx, subset, proj, args, configs, names, hue, colors)
+            draw_panel = draw_section_panel if args.section is not None else draw_contour_panel
+            extent = draw_panel(ax, fig, panel_idx, subset, proj, args, configs, names, hue, colors)
             if extent is None:
                 continue
             x_range, y_range = extent
@@ -2870,32 +3136,48 @@ def draw_contour_figure(df, args):
                 if match_y:
                     matched[1] = [min(matched[1][0], y_range[0]), max(matched[1][1], y_range[1])]
             contour_artists = set(ax.get_children())
-            if args.diagonal:
+            if args.diagonal and args.section is None:
                 _diagonal(ax, [min(x_range[0], y_range[0]), max(x_range[1], y_range[1])], color=line_color)
             draw_horizontal_lines(ax, args.horizontal, labels=args.horizontal_label, styles=args.horizontal_style,
                                   colors=args.horizontal_color or [line_color], fontsize=style.linelabelfontsize,
                                   label_pos=getattr(args, "horizontal_label_pos", "right"))
             draw_vertical_lines(ax, args.vertical, labels=args.vertical_label, styles=args.vertical_style,
                                 colors=args.vertical_color or [line_color], fontsize=style.linelabelfontsize)
-            draw_contour_shapes(ax, args, line_color)
+            if args.section is None:
+                draw_contour_shapes(ax, args, line_color)
+            if args.contour_section is not None:
+                draw_contour_section(ax, args, line_color)
             # Reference overlays sit above the contours, below the best-fit markers.
             for artist in set(ax.get_children()) - contour_artists:
                 artist.set_zorder(OVERLAY_ZORDER)
             if ncols > 1:
                 ax.set_title(make_subtitle_from_args(args, hues, plot_type="hist2d", idx=hdx), fontsize=style.subtitlefontsize)
-            ax.set_xlabel(resolve_axis_label(args.labelx, args.x, subset))
+            xlabel, ylabel = resolve_axis_label(args.labelx, args.x, subset), resolve_axis_label(args.labely, args.y, subset)
+            range_x, range_y = args.rangex, args.rangey
+            if args.section is not None:
+                # The scanned parameter below, Delta-chi2 at the side, always with the fixed value.
+                axis, value = args.section
+                fixed, xlabel = (xlabel, ylabel) if axis == "x" else (ylabel, xlabel)
+                range_x, range_y = args.rangey if axis == "x" else args.rangex, args.rangez
+                # --labelz names the stored map: a significance is squared here.
+                name = args.labelz if args.labelz and args.contour_level_mode != "z_values" else r"$\Delta\chi^2$"
+                ylabel = f"{name} at {section_text(fixed, value)}"
+            ax.set_xlabel(xlabel)
             if first_column(ax):
-                ax.set_ylabel(resolve_axis_label(args.labely, args.y, subset))
+                ax.set_ylabel(ylabel)
             else:
                 ax.set_ylabel("")
             ax.set_xlim(matched[0] if args.matchx else x_range)
             ax.set_ylim(matched[1] if match_y else y_range)
-            if args.rangex is not None:
-                ax.set_xlim(args.rangex)
-            if args.rangey is not None:
-                ax.set_ylim(args.rangey)
+            if range_x is not None:
+                ax.set_xlim(range_x)
+            if range_y is not None:
+                ax.set_ylim(range_y)
+            if args.section is not None:
+                shared = compact(args, ncols) and ncols > 1
+                draw_sigma_lines(ax, args, "outside" if panel_idx == ncols - 1 else None if shared else "right")
             apply_tick_formatter(ax, axis="both")
-            points = parse_point_pairs(args.point)
+            points = parse_point_pairs(args.point) if args.section is None else []
             point_labels, warning = normalize_point_labels(args.point_label, len(points))
             if warning:
                 rprint(f"[yellow]Warning:[/yellow] {warning}")
@@ -2915,7 +3197,7 @@ def draw_contour_figure(df, args):
         axes[0].set_ylim(limits)
     draw_colorbars(fig, [(ax, *ax._background_colorbar) for ax in axes if hasattr(ax, "_background_colorbar")], args)
     add_title_and_note(fig, args)
-    return save(fig, args, None, suffix="contour.png")
+    return save(fig, args, None, suffix="contour.png" if args.section is None else "section.png")
 
 
 # --- Entry point -------------------------------------------------------------------------
@@ -3020,8 +3302,19 @@ def run(args):
         return []
     if args.variables is not None and "None" in args.variables and "Variable" in df.columns:
         df["Variable"] = df["Variable"].fillna("None")
-    if args.contour_hue is not None and args.corner is None and not (args.contour and args.z is not None):
-        rprint("[red]Error:[/red] --contour_hue overlays -z maps: it needs --contour and -z.")
+    if args.section is not None:
+        problem = ("needs a map: give it with -z" if args.z is None or args.corner is not None
+                   else "replaces the 2D plot: drop --contour (--contour_section marks the fixed value there)" if args.contour
+                   else "fixes one parameter, so its levels have 1 degree of freedom: drop --contour_dof 2"
+                   if args.contour_dof == 2 else None)
+        if problem:
+            rprint(f"[red]Error:[/red] --section {problem}.")
+            return []
+    if (args.contour_section is not None or args.contour_refine > 1) and not (args.contour and args.z is not None):
+        rprint("[red]Error:[/red] --contour_section and --contour_refine apply to the contours of a map (--contour -z).")
+        return []
+    if args.contour_hue is not None and args.corner is None and not ((args.contour or args.section) and args.z is not None):
+        rprint("[red]Error:[/red] --contour_hue overlays -z maps: it needs --contour (or --section) and -z.")
         return []
     if args.contour_hue is not None and args.contour_hue not in df.columns:
         rprint(f"[red]Error:[/red] --contour_hue: no column '{args.contour_hue}' in the data.")
@@ -3029,7 +3322,7 @@ def run(args):
     if args.contour and args.z is None:
         # Without a map: the sigma regions of the sampled points, over their 2D histogram.
         resolve_contour_options(args)
-    elif args.contour:
+    elif args.contour or args.section is not None:
         if args.combined_color is None:
             args.combined_color = style.role("ink")
         return [draw_contour_figure(df, args)]

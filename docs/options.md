@@ -914,6 +914,50 @@ levels, labels and background used before.
 plotipus map --datafile Distributions -x MeanScan -y SigmaScan -z Chi2Scan --select Distribution -s Gaussian --iterable Sample --contour --fill_contours --labelx '$\mu$' --labely '$\sigma$' --title 'Confidence regions of a $\Delta\chi^2$ scan'
 ```
 
+### Two parameters: one fixed, or both free
+
+A Δχ² map over two parameters answers two questions. `--section x=VALUE` (or
+`y=VALUE`) draws the first, instead of the 2D plot: Δχ² against the other
+parameter with this one **fixed** at the value. `--contour` draws the second,
+and is where the effect of leaving the second parameter **free** shows.
+
+<table><tr>
+<td width="50%"><img src="images/options/section.png" alt="Delta chi-squared of the mass splitting at a fixed mixing angle, for two experiments and their combination"></td>
+<td width="50%"><img src="images/options/sectionmap.png" alt="Combined 1, 2 and 3 sigma contours of mixing angle and mass splitting, with a dashed line at the fixed mixing angle"></td>
+</tr></table>
+
+```bash
+plotipus map --datafile SolarScan -x Mixing -y Splitting -z DeltaChi2 --contour_hue Experiment --combine_op squared_sum --section x=0.304 --vertical 7.54 --labelx '$\sin^2\theta_{12}$' --labely '$\Delta m^2_{21}$ ($10^{-5}$ eV$^2$)' --title 'Mass splitting at a fixed mixing angle'
+plotipus map --datafile SolarScan -x Mixing -y Splitting -z DeltaChi2 --contour_hue Experiment --combine_op squared_sum --contour --contour_dof 1 --contour_label sigma --contour_section x=0.304 --contour_refine 5 --combined_contours_only --fill_contours --point 0.304 7.54 --labelx '$\sin^2\theta_{12}$' --labely '$\Delta m^2_{21}$ ($10^{-5}$ eV$^2$)' --title 'Both parameters free'
+```
+
+* One curve per map, with the colours, labels and combinations of the
+  contours (`--configs`, `--contour_hue`, several `--datafile`,
+  `--combine_op`, `--combined_contours_only`, `--project`): the maps are
+  added first, then cut. A bicubic spline gives the values between grid
+  points, and each curve starts at the minimum of its own section. The fixed
+  value is always written in the Δχ² axis label.
+* Lines at Δχ² = n² mark the `--contour_sigmas`. A section has 1 degree of
+  freedom, so `--contour_dof 2` is an error. With `--contour_level_mode
+  z_values` the maps are squared first.
+* The command prints each curve's nσ intervals ("open" where one leaves the
+  grid, every piece when there are several) and √Δχ² at each `--vertical`.
+* `--labelx`, `--labely`, `--rangex` and `--rangey` keep naming the data's x
+  and y, so both plots take the same ones; `--labelz` and `--rangez` are the
+  Δχ² axis. `--vertical` is a value of the scanned parameter.
+* On the contour plot, `--contour_section x=VALUE` draws a thin dashed line at
+  the fixed value. With `--contour_dof 1`, the part of the line inside the nσ
+  contour is the nσ interval of the section, and the full height of the
+  contour is the interval with the other parameter free (the best-fit error
+  bars are the 1σ one). The first statement holds when the line passes
+  through the best fit. Otherwise the contours count from the minimum of the
+  map and the section from its own, higher one, so the line inside the
+  contour is shorter than the interval; the command then prints the difference.
+* `--contour_refine N` interpolates each map (bicubic) onto a grid N times
+  finer before contouring, so that a valley as narrow as the grid spacing
+  does not break into islands. The grid points keep their values, up to a
+  common shift when the interpolated minimum lies between them.
+
 ## Binned estimators
 
 `line --binned` bins raw per-event x/y arrays and draws `--estimator` of y

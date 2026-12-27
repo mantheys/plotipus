@@ -40,11 +40,11 @@ command lists.
 | D Comparisons | 9 | 0 | 0 |
 | E Ratios and significance | 8 | 0 | 0 |
 | F ML diagnostics | 7 | 0 | 0 |
-| G Uncertainty | 9 | 0 | 0 |
+| G Uncertainty | 10 | 0 | 0 |
 | H Small multiples and layout | 8 | 0 | 0 |
 | I Annotations | 10 | 0 | 0 |
 | J Tables | 7 | 0 | 0 |
-| **Total (89)** | **89** | **0** | **0** |
+| **Total (90)** | **90** | **0** | **0** |
 
 Nearly half of the ◐ entries are partial only because of a bug in
 [bugs.md](bugs.md), not because an option is missing. Fixing B01–B13 moves
@@ -151,6 +151,7 @@ All curves are precomputed by the analysis (plotipus does not fit or score).
 | G6 | Hatched systematic band on a stack total | MC uncertainty | F03 | ✅ | `--stack_total_error` (stacked errors in quadrature) or `--stack_total_error_column COL` (precomputed, e.g. with systematics); hatch from `plot_settings.stack_error` (T18). | — |
 | G7 | 1D likelihood scan with Δχ² = 1, 4 lines | parameter intervals | — | ✅ | `line --datafile Scan -x Mu -y DeltaNLL --plot_type line --delta_chi2_lines 1 4` (or `--cl_lines 68.27 95.45 --cl_dof 1`; T20). `--horizontal_label`s now sit at the right edge, just above their lines (P07; `--horizontal_label_pos left\|auto`). | — |
 | G8 | 2D Δχ² confidence contours, several datasets | joint constraints | F10 | ✅ | `map --contour` with configs, or `--contour_hue COLUMN` for datasets in one file (gallery G8): one hue per dataset, levels by line style, one legend entry per dataset and per level (B03, fixed in T02); `--combine_op squared_sum` adds the joint region. | — |
+| G10 | Δχ² of one parameter at a fixed value of the other, from a 2D map | the interval with a parameter known, next to the one with it free | — | ✅ | `map -z DeltaChi2 --section x=VALUE` (T25.29, gallery G10): one curve per map and their sum, lines at Δχ² = n², the intervals printed; `map --contour --contour_section x=VALUE --contour_refine N` marks the same value on the 2D regions (gallery G10b). | — |
 | G9 | Error-bar magnification with note | tiny errors | F06, F17 | ✅ | `line ... --errory --error_scale 400` (F06, F17): the drawn errors only, "(errors ×400)" in the legend label (T21). | — |
 
 ## H. Small multiples and layout

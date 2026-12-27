@@ -32,6 +32,9 @@ line --datafile Distributions -x Bin -y Counts --select Distribution Sample -s R
 map --datafile Distributions -x Value -y Smeared --select Distribution -s Exponential --iterable Sample --diagonal --logz --matchx --labelx True --labely Measured --title '2D histograms with a shared colorbar' --output_suffix colorbar
 map --datafile Distributions -x X -y Y --select Distribution -s 'Bivariate Gaussian' --iterable Sample --contour --bins 30 --logz --title 'A bivariate Gaussian and its 1, 2 and 3 sigma regions' --output_suffix sigmas
 map --datafile Distributions -x MeanScan -y SigmaScan -z Chi2Scan --select Distribution -s Gaussian --iterable Sample --contour --fill_contours --labelx '$\mu$' --labely '$\sigma$' --title 'Confidence regions of a $\Delta\chi^2$ scan' --output_suffix contours
+# One parameter at a fixed value of the other, and the region of both
+map --datafile SolarScan -x Mixing -y Splitting -z DeltaChi2 --contour_hue Experiment --combine_op squared_sum --section x=0.304 --vertical 7.54 --labelx '$\sin^2\theta_{12}$' --labely '$\Delta m^2_{21}$ ($10^{-5}$ eV$^2$)' --title 'Mass splitting at a fixed mixing angle' --output_suffix section
+map --datafile SolarScan -x Mixing -y Splitting -z DeltaChi2 --contour_hue Experiment --combine_op squared_sum --contour --contour_dof 1 --contour_label sigma --contour_section x=0.304 --contour_refine 5 --combined_contours_only --fill_contours --point 0.304 7.54 --labelx '$\sin^2\theta_{12}$' --labely '$\Delta m^2_{21}$ ($10^{-5}$ eV$^2$)' --title 'Both parameters free' --output_suffix sectionmap
 
 # Binned estimators
 line --datafile Distributions -x Value -y Residual --binned --estimator std --hue Sample --data_hue Data --select Distribution -s Exponential --bins 11 --rangex 0 10 --labelx True --labely 'Measured - True' --title 'Binned estimator: resolution' --output_suffix binned
