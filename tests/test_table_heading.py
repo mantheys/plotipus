@@ -2,11 +2,13 @@
 
 import pandas as pd
 
+from plotipus import project
 from plotipus.kinds import table
 
 
 def test_heading_and_footer_rows(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(project, "_PROJECT", None)  # not the project an earlier test left loaded
     data = tmp_path / "input" / "data"
     data.mkdir(parents=True)
     pd.DataFrame({"Config": ["a", "a"], "Variable": ["X", "Y"], "Value": [1.0, 2.0]}).to_pickle(data / "a_s_Demo.pkl")

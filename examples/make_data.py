@@ -232,4 +232,12 @@ chi2 = ((fraction - 0.07) / 0.04) ** 2 + (fraction / 0.02) ** 2 * ((scale - 3.55
 keep = chi2 < 30
 pd.DataFrame([{"Model": "Extra component", "Fraction": fraction[keep], "Scale": scale[keep], "Rate": rate[keep],
                "Weight": np.exp(-0.5 * chi2[keep]), "LogLike": -0.5 * chi2[keep]}]).to_pickle(out / "Volume.pkl")
+# SolarScan: Delta-chi2 maps of two toy experiments over the solar mixing and mass splitting (1e-5 eV^2), Gaussian
+# with correlated parameters and one best fit: fixing the mixing narrows the interval of the splitting.
+mixing, splitting = np.linspace(0.22, 0.39, 41), np.linspace(3.0, 10.0, 43)
+u, v = np.meshgrid(mixing - 0.304, splitting - 6.0)
+scans = {"Experiment A": (0.016, 0.8, -0.6), "Experiment B": (0.022, 1.1, -0.3)}  # sigmas and correlation
+pd.DataFrame([{"Experiment": name, "Mixing": mixing, "Splitting": splitting,
+               "DeltaChi2": ((u / a) ** 2 - 2 * rho * (u / a) * (v / b) + (v / b) ** 2) / (1 - rho**2)}
+              for name, (a, b, rho) in scans.items()]).to_pickle(out / "SolarScan.pkl")
 print(f"Example data written to {out}")

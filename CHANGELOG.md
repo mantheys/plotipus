@@ -2,11 +2,27 @@
 
 ## Unreleased
 
+- `map --section x=VALUE` (or `y=VALUE`): Δχ² of one parameter at a fixed
+  value of the other, cut from the 2D maps that `--contour` draws, one curve
+  per map and their sum. It prints the nσ intervals and √Δχ² at each
+  `--vertical`, and writes the fixed value on the figure.
+- `map --contour --contour_section x=VALUE` marks that value on the contours,
+  and `--contour_refine N` contours a bicubic interpolation N times finer than
+  the grid.
 - Packaging metadata for PyPI: the license is an SPDX expression
   (`license = "MIT"`, `license-files`; the TOML table form is deprecated and
   setuptools stops building it after 2027-02-18), so the build now needs
   `setuptools>=77`; the package lists its homepage, docs, changelog and issue
   tracker URLs and its classifiers.
+
+### Behaviour changes
+
+- `map --contour` with `--contour_smoothing_sigma` or
+  `--background_smoothing_sigma` on a Δχ² map: the smoothed map is set back to
+  a minimum of 0. The filter raised the minimum while the levels stayed, so the
+  regions came out too small, or vanished in a narrow valley. No option
+  restores this, it was a bug. Significance maps (`z_values`) and unsmoothed
+  maps are drawn as before.
 
 ## 0.2.0 (2026-12-01)
 
