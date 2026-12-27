@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 from rich import print as rprint
 
-from . import registry
+from . import _capture, registry
 from .project import current_rendering, load_project
 from .selection import selection_pairs
 
@@ -233,6 +233,37 @@ def prepare_import(args):
     return None, None
 
 
+def _frames_in_memory(frames, datafile_entries, configs, names):
+    """The chunks :func:`import_data` reads from files, taken from in-memory
+    frames by --datafile entry: --configs/--names select the rows of their
+    ``Config``/``Name`` columns, one chunk per requested slot (``_Occurrence``).
+    Plugin resolvers and post-load hooks, which work on files, do not apply."""
+    chunks = []
+    for entry in datafile_entries:
+        if entry not in frames:
+            raise KeyError(f"No DataFrame named {entry!r} (given: {', '.join(map(repr, frames)) or 'none'})")
+        frame = frames[entry]
+        slots = [(None, None)] if configs is None else list(zip(configs, names))
+        for occurrence, (config, name) in enumerate(slots):
+            rows = frame
+            for column, value in (("Config", config), ("Name", name)):
+                if value is None:
+                    continue
+                if column not in frame.columns:
+                    raise ValueError(f"--{column.lower()}s selects rows by the {column!r} column, which the DataFrame {entry!r} lacks")
+                rows = rows[rows[column].astype(str) == str(value)]
+            if rows.empty:
+                rprint(f"[yellow]Warning:[/yellow] No rows of {entry!r} for Config: {config}" + (f", Name: {name}" if name else "") + ".")
+                continue
+            rows = rows.reset_index(drop=True)
+            rows["_Datafile"] = entry
+            rows["_Source"] = f"<DataFrame {entry}>"
+            if configs is not None:
+                rows["_Occurrence"] = occurrence
+            chunks.append(rows)
+    return chunks
+
+
 def import_data(args):
     """Load and concatenate every file selected by --datafile/--path/
     --configs/--names. Rows carry ``_Datafile``, ``_Source`` and, for
@@ -256,7 +287,12 @@ def import_data(args):
         configs, names = prepare_import(args)
 
     loaded_chunks = []
-    if arg_configs is None and arg_names is None:
+    capture = _capture.current()
+    if capture is not None and capture.frames is not None:
+        # A Python call (plotipus.line(df, ...)) hands its frames over by name.
+        selected = arg_configs is not None or arg_names is not None
+        loaded_chunks = _frames_in_memory(capture.frames, datafile_entries, configs if selected else None, names)
+    elif arg_configs is None and arg_names is None:
         for datafile_entry, path_entry in zip(datafile_entries, path_entries):
             input_dir, is_default = resolve_input_data_dir(path_entry)
             candidate_paths = bare_datafile_candidates(datafile_entry, input_dir, is_default)
@@ -603,12 +639,17 @@ def _output_dirs(output_arg, default_dir, subfolder):
 def save_table_to_paths(write_func, output_arg, output_file, default_output_dir=None, rprint_func=None, subfolder=None):
     """Call ``write_func(full_path)`` for every --output directory (or the
     default table directory when none is given)."""
+    capture = _capture.current()
+    if capture is not None and not capture.save:
+        return
     rprint_func = rprint_func or rprint
     default_dir = default_output_dir or globals()["default_output_dir"]("tables")
     for output_dir in _output_dirs(output_arg, default_dir, subfolder):
         os.makedirs(output_dir, exist_ok=True)
         full_path = os.path.join(output_dir, output_file)
         write_func(full_path)
+        if capture is not None:
+            capture.paths.append(Path(full_path))
         rprint_func(f"[green]Success:[/green] Table saved to:\n{full_path}")
 
 
@@ -626,11 +667,52 @@ def _save_style_record(figure_path, rendering):
         json.dump(record, handle, indent=1, default=str)
 
 
+def figure_formats():
+    """File formats matplotlib can write (``png``, ``pdf``, ``svg``, ...)."""
+    from matplotlib.figure import Figure
+
+    return sorted(Figure().canvas.get_supported_filetypes())
+
+
+def _split_extension(name):
+    """``(stem, format)`` of a file name; format None when the name has no
+    extension matplotlib writes (``scan`` or ``1.5_scan`` keep their dots)."""
+    stem, extension = os.path.splitext(name)
+    extension = extension[1:].lower()
+    if extension and extension in figure_formats():
+        return stem, extension
+    return name, None
+
+
+def output_formats(args, default_suffix):
+    """``(suffix, formats)``: the file-name suffix of a figure (with the
+    first format's extension) and every format it is written in.
+
+    ``--format png pdf`` wins; else an extension in ``--output_suffix``
+    (that format alone); else ``[project] formats``; else the extension of
+    the kind's default suffix (png)."""
+    suffix = getattr(args, "output_suffix", None) or default_suffix
+    stem, extension = _split_extension(suffix)
+    requested = getattr(args, "format", None)
+    if isinstance(requested, str):
+        requested = [requested]
+    if requested:
+        formats = list(dict.fromkeys(requested))
+    elif getattr(args, "output_suffix", None) and extension:
+        formats = [extension]
+    else:
+        project = load_project()
+        formats = list(dict.fromkeys(project.formats)) if project.formats else [extension or "png"]
+    return f"{stem}.{formats[0]}", formats
+
+
 def save_figure_to_paths(fig, output_arg, output_file, default_output_dir=None, rprint_func=None, subfolder=None,
-                         sci_in_label=None, log_labels=None):
+                         sci_in_label=None, log_labels=None, transparent=False, formats=None):
     """Save ``fig`` into every --output directory (or the default plot
     directory when none is given); ``sci_in_label`` and ``log_labels`` as in
-    :func:`plotipus.plot.finish_tick_labels`."""
+    :func:`plotipus.plot.finish_tick_labels`; ``transparent`` leaves the
+    figure and axes backgrounds out (--transparent). ``formats`` writes one
+    file per format (``output_file`` with each extension), from one layout."""
     from .plot import (_shorten_title_to_fit, apply_measured_layout, attach_legends, finish_tick_labels, place_legends,
                        fix_cmr10_glyphs, separate_panel_tick_labels, settle_text_backgrounds, stagger_above_legends,
                        stagger_stacked_ylabels)
@@ -659,16 +741,29 @@ def save_figure_to_paths(fig, output_arg, output_file, default_output_dir=None, 
     # Layout may have narrowed the title since it was set; re-check it fits.
     _shorten_title_to_fit(fig, getattr(fig, "_suptitle", None))
 
+    capture = _capture.current()
+    if capture is not None:
+        capture.figures.append(fig)
+        if not capture.save:
+            return
+
     rprint_func = rprint_func or rprint
     default_dir = default_output_dir or globals()["default_output_dir"]("plots")
     # Another medium/theme than the project's goes to <output>/<medium>[-dark].
     rendering = current_rendering()
     if rendering is not None and rendering.folder:
         subfolder = os.path.join(rendering.folder, subfolder) if subfolder else rendering.folder
+    names = [output_file]
+    if formats:
+        stem = _split_extension(output_file)[0]
+        names = [f"{stem}.{fmt}" for fmt in formats]
     for output_dir in _output_dirs(output_arg, default_dir, subfolder):
         os.makedirs(output_dir, exist_ok=True)
-        full_path = os.path.join(output_dir, output_file)
-        fig.savefig(full_path)
-        rprint_func(f"[green]Success:[/green] Plot saved to:\n{full_path}")
+        for name in names:
+            full_path = os.path.join(output_dir, name)
+            fig.savefig(full_path, **({"transparent": True} if transparent else {}))
+            if capture is not None:
+                capture.paths.append(Path(full_path))
+            rprint_func(f"[green]Success:[/green] Plot saved to:\n{full_path}")
         if rendering is not None and rendering.save_style:
-            _save_style_record(full_path, rendering)
+            _save_style_record(os.path.join(output_dir, names[0]), rendering)

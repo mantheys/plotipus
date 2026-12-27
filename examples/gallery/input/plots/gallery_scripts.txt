@@ -59,13 +59,13 @@ hist --datafile Hubble1929 -x Distance --select Sample -s 'Individual nebulae' -
 # == B Relationships
 
 # B1 Scatter
-scatter --datafile Showers -x TrueEnergy -y RecoEnergy --hue Particle --select Particle -s electron pion --marker_size 2 --labelx 'Beam energy (GeV)' --labely 'Reconstructed energy (GeV)' --title 'Reconstructed against beam energy' --output_suffix B1
+scatter --datafile Showers -x TrueEnergy -y RecoEnergy --hue Particle --select Particle -s electron pion --labelx 'Beam energy (GeV)' --labely 'Reconstructed energy (GeV)' --title 'Reconstructed against beam energy' --output_suffix B1
 
 # B2 Scatter with error bars
 line --datafile SupernovaHubble -x Redshift -y DistanceModulus --select Series -s 'Union2.1 SNe' --plot_type errorbar --errory --logx --labelx 'z' --labely 'm-M (mag)' --title 'Union2.1 supernovae: distance modulus against redshift' --output_suffix B2
 
 # B3 Scatter coloured / sized by a third variable
-scatter --datafile Showers -x TrueEnergy -y Response --colorby Hits --sizeby Hits --select Particle -s pion --marker_size 6 --labelx 'Beam energy (GeV)' --labely 'Response $E_{reco}/E_{true}$' --title 'Pion response, coloured and sized by the hits' --output_suffix B3
+scatter --datafile Showers -x TrueEnergy -y Response --colorby Hits --sizeby Hits --select Particle -s pion --labelx 'Beam energy (GeV)' --labely 'Response $E_{reco}/E_{true}$' --title 'Pion response, coloured and sized by the hits' --output_suffix B3
 
 # B5 Hexbin
 map --datafile Showers -x TrueEnergy -y RecoEnergy --select Particle -s pion --map_type hexbin --bins 40 --logz --labelx 'Beam energy (GeV)' --labely 'Reconstructed energy (GeV)' --title 'Pion energies in hexagonal bins' --output_suffix B5
@@ -214,6 +214,12 @@ line --datafile EnergyScale -x Scale -y DeltaNLL --plot_type line --delta_chi2_l
 
 # G8 2D Δχ² contours of several datasets in one file, and their combination
 map --datafile Probes -x OmegaM -y OmegaLambda -z DeltaChi2 --contour --contour_hue Probe --contour_sigmas 1 2 --fill_contours --combine_op squared_sum --background none --no_best_fit --rangex 0 1.2 --rangey 0 1.4 --labelx '$\Omega_M$' --labely '$\Omega_\Lambda$' --title 'Supernovae, CMB and BAO: one file, one colour each' --output_suffix G8
+
+# G10 Δχ² of one parameter at a fixed value of the other
+map --datafile Probes -x OmegaM -y OmegaLambda -z DeltaChi2 --contour_hue Probe --combine_op squared_sum --contour_sigmas 1 2 3 --section x=0.3 --vertical 0.7 --rangey 0.4 1.1 --labelx '$\Omega_M$' --labely '$\Omega_\Lambda$' --title 'Dark energy at a fixed matter density' --output_suffix G10
+
+# G10b The same maps with both parameters free, and the fixed value marked
+map --datafile Probes -x OmegaM -y OmegaLambda -z DeltaChi2 --contour_hue Probe --combine_op squared_sum --contour_sigmas 1 2 3 --contour --contour_dof 1 --contour_label sigma --contour_section x=0.3 --contour_refine 5 --combined_contours_only --fill_contours --rangex 0.1 0.5 --rangey 0.4 1.1 --labelx '$\Omega_M$' --labely '$\Omega_\Lambda$' --title 'Both densities free' --output_suffix G10b
 
 # == H Small multiples and layout
 

@@ -38,9 +38,15 @@ signal + background fit with its two components (see [Fits](#fits)). Three files
 Landau histograms, one file per sample, for `--configs`), `Moments.pkl`
 (mean and standard deviation of every sample, for `table` and `cat`) and
 `Yields.pkl` (the `Resonance` counts of each sample summed in the two
-sidebands and the signal region, with errors, for `cat --stacked`). The commands
+sidebands and the signal region, with errors, for `cat --stacked`).
+`Posterior.pkl` holds posterior samples of three fit parameters for two
+experiments and their combination, one row each, for the posterior corner
+plot. The commands
 are the example list, `examples/input/plots/example_scripts.txt`;
-`make -C examples docs` renders them again into `docs/images/options`.
+`make -C examples docs` renders them again into `docs/images/options`, and
+into `docs/images/options/paper` for a paper column: the
+[web gallery](https://mantheys.github.io/plotipus/#gallery) shows both, with
+the rows of example data each command reads.
 
 ## Shared options
 
@@ -228,8 +234,16 @@ plotipus line --datafile Keeling -x DecimalDate -y CO2 --hue Series --plot_type 
   Text only: add logos with a figure hook.
 * **Output**: `-o DIR [DIR ...]`, `--subfolder`, `--output_suffix`,
   `--filename_select` (keys that must stay in the generated file name),
-  `--format` (`png` by default, written at 300 dpi). For papers use
-  `--format pdf`: vector output at the printed size, sharp at any zoom.
+  `--format FORMAT [FORMAT ...]` (`png` by default, written at 300 dpi;
+  `--format png pdf` draws the figure once and writes one file per format,
+  with the same name). For papers use `--format pdf`: vector output at the
+  printed size, sharp at any zoom. Without `--format`, an extension in
+  `--output_suffix` sets the format, else `[project] formats` (e.g.
+  `["png", "pdf"]` for every figure of a project), else png;
+  `plotipus run LIST --format png pdf` applies to every figure command of the
+  list that names no format.
+  `--transparent` saves without the figure and axes backgrounds, for a
+  coloured slide or poster.
 
 ![Landau data and simulation read from one file per config, data as points](images/options/configs.png)
 
@@ -626,7 +640,7 @@ variable is binned once (`--bins` over its `--percentile` range,
 integer-aligned bins for integer data), so the panels share x down each
 column and y along each row; tick and axis labels are on the outer panels
 only (the first diagonal panel carries the counts axis), and every 2D panel
-shares one colour scale and colorbar. `--corner_labels` names the axes,
+shares one colour scale and one colorbar, as tall as the grid. `--corner_labels` names the axes,
 `--map_type hexbin` draws hexagons below the diagonal. The figure is as wide as
 two facets of the medium (one column on paper, `--layout panels`) at one
 plot's aspect, so each panel keeps a single plot's proportions. Narrow the data to one row with `--select` or
@@ -637,6 +651,216 @@ plot's aspect, so each panel keeps a single plot's proportions. Narrow the data 
 ```bash
 plotipus map --datafile Distributions --corner Value Smeared Response --select Distribution Sample -s Log-normal Simulation --corner_labels True Measured 'Measured / True' --bins 30 --percentile 0 99 --logz --title 'Corner plot: every pair of three variables'
 ```
+
+**Posterior samples.** With `--contour`, the corner plot is the one of
+Bayesian analyses (MCMC chains, nested sampling, toys of a fit). Each pair
+shows its credible regions: the smallest regions holding the
+`--contour_sigmas` fractions of the points (68.3 and 95.4% for `1 2`; the
+content of the two-parameter levels, see [Contours](#contours) for
+`--contour_dof`), from the 2D histogram smoothed by
+`--contour_smoothing_sigma` bins (default 1), filled from the sample's
+colour towards the paper. The diagonal shows the marginal density of each
+variable, so its y axis has no labels; for a single sample the central 68.3%
+interval is shaded, the median is a line, and both are written above the
+panel as `m = 124.95 +0.25 −0.25 GeV` (the unit is taken from the axis
+label; `--no_corner_titles` leaves them out). `--corner_truth V1 V2 ...`
+draws a reference value per variable (`nan` for none) as lines across its
+panels, named `--corner_truth_label` (Truth) in the legend. With
+`--corner_truth_level` the figure also says where the reference lies: under
+each title, the posterior probability of the variable being below it, with its
+Monte Carlo error, and in each pair panel, next to the marker, the content of
+the smallest region that reaches it (2% means the point is deep inside the
+posterior, 99% far out in its tail). Neither is a significance: a probability
+below a value of one marginal and a region content of two variables are not the
+p-value of a hypothesis. `--weight COLUMN` names per-point weights.
+
+The legend, in the empty upper triangle, says how to read the figure: what
+each region holds ("68.3% (2D region)"), which interval the marginals carry
+("median, central 68.3%"), and the number of draws N, with the effective
+sample size when it is below 80% of N (Kish's for weighted draws; from the
+autocorrelation of each row otherwise, taking the arrays in draw order).
+The region of a pair is wider than the intervals of its two marginals at the
+same content: 68.3% of a 2D Gaussian reaches ±1.52σ. plotipus warns when a
+region has fewer than about 25 effective draws outside it, and rounds a
+title to the Monte Carlo error of its estimate when that is larger than its
+last digit. `--corner_levels 68 90` gives the content of the regions
+directly, for the fields that do not use σ; the marginals then carry the
+interval of the first level. A legend that does not fit the empty cells
+goes above the grid. On a single paper column there is often no room for it
+there either: plotipus then prints the entries it leaves out (first the
+ones without a symbol, then the whole legend) with a warning, for the
+caption (a posterior corner plot is drawn at the double-column width on
+paper, see below, so this is the case of `--width single`).
+
+![Posterior corner plot of three fit parameters: 68.3 and 95.4% credible regions, marginals with their median and interval, the injected values, and a legend that names each](images/options/posterior.png)
+
+```bash
+plotipus map --datafile Posterior --corner Strength Mass Width --contour --select Experiment -s 'Experiment A' --contour_sigmas 1 2 --corner_labels '$\mu$' '$m$ (GeV)' '$\Gamma$ (GeV)' --corner_truth 1 125 2.4 --bins 40 --title 'Posterior corner plot: credible regions and marginals'
+```
+
+`--contour_hue COLUMN` overlays one sample per value of the column (chains,
+experiments and their combination), each in its colour
+(`--iterable_color_mapping`, `--iterable_mapping` for the labels), translucent
+so that the regions show through each other. The rows of one value are
+joined, and the binning covers all of them. With several samples the
+diagonal keeps only the outlines, and each title becomes one line per sample,
+in its colour (up to three samples; the legend says "Titles: median, central
+68.3%").
+
+![Posterior corner plot of two experiments and their combination, one colour each](images/options/posteriors.png)
+
+```bash
+plotipus map --datafile Posterior --corner Strength Mass Width --contour --contour_hue Experiment --contour_sigmas 1 2 --corner_labels '$\mu$' '$m$ (GeV)' '$\Gamma$ (GeV)' --corner_truth 1 125 2.4 --bins 40 --percentile 0.5 99.5 --title 'Posterior corner plot: two experiments and their combination'
+```
+
+**Intervals that follow the marginal.** One central interval is wrong for
+three shapes, each with its option:
+
+* `--corner_interval hdi` shades and writes the highest-density interval
+  around the mode instead. A marginal with several peaks gets its pieces,
+  written as a union and never merged.
+* `--corner_cyclic VARIABLE [LOW HIGH]` names a periodic variable (a phase).
+  Its panels span one period (`[-π, π]` or `[0, 2π]` by default, whichever
+  holds the draws), the regions run across the end of the axis, and its
+  interval is the highest-density one, written past the end when it wraps:
+  0.86 +0.33 −0.29 below reaches 1.19, that is −0.81.
+* `--corner_bound VARIABLE LOW HIGH` (`nan` for none) names hard bounds.
+  Nothing is smoothed across them, and a marginal that is highest at its
+  bound gets a one-sided limit holding the outermost level, `f < 0.12
+  (95.4%)`, with a warning (`--corner_interval quantile` or `hdi` keeps the
+  interval; `limit` asks for a limit on every bounded variable).
+
+`--corner_band VARIABLE LOW HIGH [LABEL]` lays an outside constraint over
+the panels of one variable as a hatched band.
+
+![Posterior corner plot of a parameter with two peaks, a cyclic phase and a third parameter with the band of another experiment: a highest-density region in two pieces and an interval that wraps around the end of the axis](images/options/intervals.png)
+
+```bash
+plotipus map --datafile Oscillation --select Sample -s Posterior --corner Mixing Phase Splitting --contour --contour_sigmas 1 2 --corner_labels '$\sin^2\theta_{23}$' '$\delta/\pi$' '$\Delta m^2$ ($10^{-3}$ eV$^2$)' --corner_interval hdi --corner_cyclic Phase -1 1 --corner_band Splitting 2.47 2.51 'Other experiment' --bins 40 --title 'Posterior corner plot: two peaks and a cyclic phase'
+```
+
+**Discrete hypotheses.** `--corner_split VARIABLE VALUE` gives the posterior
+probability of each side of a value of a drawn variable, and
+`--corner_split COLUMN` that of each value of a label column (one label per
+draw, or one per row), such as a discrete parameter that was sampled with
+the others. The legend gives each probability with its Monte Carlo error
+(binomial, at the effective sample size) and, for a split in two, the
+posterior odds of the first part against the second; with `--prior_odds K`
+it gives the Bayes factor, odds / K, instead. A dotted line marks the value.
+`--corner_split_marginals` draws the share of each part of the first split
+in every diagonal panel, one line style each, so that the parts add up to
+the marginal. These probabilities are not significances.
+
+![Posterior corner plot with the probability of each side of sin²θ23 = 0.5 and of each mass ordering in the legend, and the marginals split into the two sides](images/options/hypotheses.png)
+
+```bash
+plotipus map --datafile Oscillation --select Sample -s Posterior --corner Mixing Phase Splitting --contour --corner_levels 68 90 --corner_labels '$\sin^2\theta_{23}$' '$\delta/\pi$' '$\Delta m^2$ ($10^{-3}$ eV$^2$)' --corner_interval hdi --corner_cyclic Phase -1 1 --corner_split Mixing 0.5 --corner_split Ordering --corner_split_marginals --prior_odds 1 --no_corner_titles --bins 40 --title 'Posterior corner plot: the probability of each hypothesis'
+```
+
+**Smooth marginals, outliers and axis ranges.** `--corner_marginal kde` draws
+each marginal as a smooth curve, a Gaussian kernel density estimate, instead
+of steps; `--corner_bw` sets the kernel width in the units of the variable, or
+`scott` (default) or `silverman`, the rules of thumb at the sample's effective
+size, so that autocorrelated or heavily weighted draws are smoothed more. The
+highest-density intervals (`--corner_interval hdi`) are read from the curve
+that is drawn; a cyclic axis is smoothed around its end and a bounded one
+reflected at its bound. The prior and the split marginals follow.
+`--corner_points` adds the draws that lie outside the outermost region of each
+pair panel as dots in the sample's colour, at most 1500 per panel, chosen at
+random (the same ones each time) in proportion to their weight, so that the
+tails the region leaves out stay visible. `--corner_range VARIABLE LOW HIGH`
+(repeatable) sets the axis of one variable instead of its `--percentile`
+range; the bins span it, and the intervals and the sample size still use every
+draw. A cyclic variable spans its period and takes no range.
+
+![Posterior corner plot with kernel-density marginals, the draws outside the outer region as dots and the mass and width axes restricted](images/options/smooth.png)
+
+```bash
+plotipus map --datafile Posterior --corner Strength Mass Width --contour --select Experiment -s 'Experiment A' --contour_sigmas 1 2 --corner_labels '$\mu$' '$m$ (GeV)' '$\Gamma$ (GeV)' --corner_marginal kde --corner_points --corner_range Mass 123 127 --corner_range Width 1 3.8 --bins 40 --title 'Posterior corner plot: smooth marginals, the draws outside the outer region and chosen axis ranges' --output_suffix smooth
+```
+
+**The upper triangle.** `--corner_upper` fills the cell above the diagonal
+of each pair with a second view of it; the legend then goes above the grid.
+
+`--corner_upper sample VALUE` draws the regions of one value of
+`--contour_hue` there and the lower triangle keeps the others, so that
+overlaid samples that hide each other (two experiments and their combination)
+each get room. The mirrored panel has the axes of its pair exchanged (the
+variable of its column on x, as the diagonal panel above it), every sample
+keeps its marginal on the diagonal, and each draws its titles as above.
+
+![Posterior corner plot with two experiments below the diagonal and their combination above it, the probability below the true value in each title and the content of the smallest region through the true value by each marker](images/options/upper.png)
+
+```bash
+plotipus map --datafile Posterior --corner Strength Mass Width --contour --contour_hue Experiment --corner_upper sample Combined --contour_sigmas 1 2 --corner_labels '$\mu$' '$m$ (GeV)' '$\Gamma$ (GeV)' --corner_truth 1 125 2.4 --corner_truth_level --bins 40 --percentile 0.5 99.5 --title 'Posterior corner plot: two experiments below the diagonal, their combination above it'
+```
+
+`--corner_upper profile --loglike COLUMN` draws the profile likelihood of
+the same draws: the regions where −2 ln L, minimised over the draws of each
+bin, is within 2.30 and 6.18 of the best draw (the 2-dof levels of the
+regions' content), dashed and in the neutral colour, with the best draw as a
+star, and the 1D profile as a dashed line over each marginal. Where the two
+views differ, the posterior is shaped by the prior volume and not by the
+data: below, the marginal posterior of f is highest at its bound although
+the likelihood peaks at 0.07. The column is the log-likelihood, not the
+log-posterior. The maximum over the draws of a bin lies below the true
+maximum, so this profile is for the comparison; bins with fewer than three
+draws are left out with a warning, and a profile to publish comes from a
+minimiser (`map --contour -z`, [Contours](#contours)).
+
+![Posterior corner plot with the credible regions below the diagonal and the profile-likelihood regions of the same draws above it; the marginal of f carries a one-sided limit](images/options/profile.png)
+
+```bash
+plotipus map --datafile Volume --corner Fraction Scale Rate --contour --weight Weight --contour_sigmas 1 2 --corner_labels '$f$' '$m$' '$h$' --corner_bound Fraction 0 nan --corner_upper profile --loglike LogLike --bins 36 --title 'Posterior below the diagonal, profile likelihood above'
+```
+
+`--corner_upper corr` writes the correlation coefficient of each pair with
+its Monte Carlo error, (1 − ρ²)/√(ESS − 1), on a tint of the diverging map;
+several samples get one line each in their colours, and a pair with a cyclic
+variable gets none. When the numbers do not fit their cells only the tint is
+drawn, with a warning. `--corner_mc_error [N]` shows how well the sample
+determines the outermost region: its outline for N (default 30) resamplings
+of the histogram at the effective sample size, as hairlines.
+
+![Posterior corner plot with the correlation coefficient of each pair in the upper triangle and the 99.7% outline of 30 resamplings](images/options/correlations.png)
+
+```bash
+plotipus map --datafile Posterior --corner Strength Mass Width --contour --select Experiment -s 'Experiment A' --contour_sigmas 1 2 3 --corner_labels '$\mu$' '$m$ (GeV)' '$\Gamma$ (GeV)' --corner_upper corr --corner_mc_error --bins 40 --title 'Posterior corner plot: correlations and the Monte Carlo error of the outer region'
+```
+
+**The prior.** `--corner_prior VALUE` names the value of `--contour_hue`
+whose rows hold draws from the prior (the same columns as the posterior,
+sampled from the prior alone). Its marginals are drawn as dashed steps in the
+neutral colour and, in the pairs, the outline of its outermost region; a
+prior that is flat over the panel has no outline, which would only be the
+noise of its histogram. It never fills, takes no colour of the palette, and
+does not widen the ranges or enter the titles, intervals and probabilities
+of the posterior. Because the prior is a sample, the prior of a derived
+parameter comes with it. `--corner_shrinkage` adds a line to each title,
+σ/σ₀ and Δ/σ₀: the posterior's half 68.3% interval over the prior's, and the
+shift of its median in prior widths. A ratio above 0.9 means the data hardly
+constrain the parameter, and plotipus says so.
+
+**Derived parameters.** `--corner_block COLUMN ...` draws array columns that
+are not in the grid, a function of the others, as marginals in the top-right
+block of the upper triangle (the ⌊N/2⌋ × ⌊N/2⌋ cells that touch no diagonal
+panel, so from four variables) with their interval and, with
+`--corner_prior`, their prior. A derived parameter has no row and no column:
+its panels against the others would show a curve, not a constraint.
+`--corner_block_labels` names them. The block and `--corner_upper corr` share
+the upper triangle; the legend goes above the grid.
+
+![Posterior corner plot of four parameters with their prior, the width and shift of each marginal in prior widths, and a derived parameter in the block of the upper triangle, whose prior is far from flat](images/options/prior.png)
+
+```bash
+plotipus map --datafile Oscillation --corner Mixing Small Phase Splitting --contour --contour_hue Sample --corner_prior Prior --contour_sigmas 1 2 --corner_labels '$\sin^2\theta_{23}$' '$\sin^2\theta_{13}$' '$\delta/\pi$' '$\Delta m^2$ ($10^{-3}$ eV$^2$)' --corner_interval hdi --corner_cyclic Phase -1 1 --corner_shrinkage --corner_block Invariant --corner_block_labels '$J$' --bins 40 --title 'Posterior corner plot: the prior, and a derived parameter in the block'
+```
+
+**Paper size.** A posterior corner plot in a medium that draws panels side
+by side at one plot's width (paper) is drawn at the style's `double` width
+(6.8 in), with a note: its titles, legend and the numbers of the upper
+triangle do not fit a column. `--width single` keeps the column, and a corner
+plot of histograms is not affected.
 
 ## Contours
 
@@ -689,6 +913,50 @@ levels, labels and background used before.
 ```bash
 plotipus map --datafile Distributions -x MeanScan -y SigmaScan -z Chi2Scan --select Distribution -s Gaussian --iterable Sample --contour --fill_contours --labelx '$\mu$' --labely '$\sigma$' --title 'Confidence regions of a $\Delta\chi^2$ scan'
 ```
+
+### Two parameters: one fixed, or both free
+
+A Δχ² map over two parameters answers two questions. `--section x=VALUE` (or
+`y=VALUE`) draws the first, instead of the 2D plot: Δχ² against the other
+parameter with this one **fixed** at the value. `--contour` draws the second,
+and is where the effect of leaving the second parameter **free** shows.
+
+<table><tr>
+<td width="50%"><img src="images/options/section.png" alt="Delta chi-squared of the mass splitting at a fixed mixing angle, for two experiments and their combination"></td>
+<td width="50%"><img src="images/options/sectionmap.png" alt="Combined 1, 2 and 3 sigma contours of mixing angle and mass splitting, with a dashed line at the fixed mixing angle"></td>
+</tr></table>
+
+```bash
+plotipus map --datafile SolarScan -x Mixing -y Splitting -z DeltaChi2 --contour_hue Experiment --combine_op squared_sum --section x=0.304 --vertical 7.54 --labelx '$\sin^2\theta_{12}$' --labely '$\Delta m^2_{21}$ ($10^{-5}$ eV$^2$)' --title 'Mass splitting at a fixed mixing angle'
+plotipus map --datafile SolarScan -x Mixing -y Splitting -z DeltaChi2 --contour_hue Experiment --combine_op squared_sum --contour --contour_dof 1 --contour_label sigma --contour_section x=0.304 --contour_refine 5 --combined_contours_only --fill_contours --point 0.304 7.54 --labelx '$\sin^2\theta_{12}$' --labely '$\Delta m^2_{21}$ ($10^{-5}$ eV$^2$)' --title 'Both parameters free'
+```
+
+* One curve per map, with the colours, labels and combinations of the
+  contours (`--configs`, `--contour_hue`, several `--datafile`,
+  `--combine_op`, `--combined_contours_only`, `--project`): the maps are
+  added first, then cut. A bicubic spline gives the values between grid
+  points, and each curve starts at the minimum of its own section. The fixed
+  value is always written in the Δχ² axis label.
+* Lines at Δχ² = n² mark the `--contour_sigmas`. A section has 1 degree of
+  freedom, so `--contour_dof 2` is an error. With `--contour_level_mode
+  z_values` the maps are squared first.
+* The command prints each curve's nσ intervals ("open" where one leaves the
+  grid, every piece when there are several) and √Δχ² at each `--vertical`.
+* `--labelx`, `--labely`, `--rangex` and `--rangey` keep naming the data's x
+  and y, so both plots take the same ones; `--labelz` and `--rangez` are the
+  Δχ² axis. `--vertical` is a value of the scanned parameter.
+* On the contour plot, `--contour_section x=VALUE` draws a thin dashed line at
+  the fixed value. With `--contour_dof 1`, the part of the line inside the nσ
+  contour is the nσ interval of the section, and the full height of the
+  contour is the interval with the other parameter free (the best-fit error
+  bars are the 1σ one). The first statement holds when the line passes
+  through the best fit. Otherwise the contours count from the minimum of the
+  map and the section from its own, higher one, so the line inside the
+  contour is shorter than the interval; the command then prints the difference.
+* `--contour_refine N` interpolates each map (bicubic) onto a grid N times
+  finer before contouring, so that a valley as narrow as the grid spacing
+  does not break into islands. The grid points keep their values, up to a
+  common shift when the interpolated minimum lies between them.
 
 ## Binned estimators
 
@@ -779,6 +1047,18 @@ of filled cells (`diverging_cmap`), whose centre melts into the paper. Other
 columns take the sequential
 `image.cmap` (`plotipus`; cividis with `--experiment dune`).
 
+**Marker size** follows the number of points, so that a colour can be read
+whatever the sample: the markers cover about a third of the axes if they
+were spread evenly, up to the style's data marker (`lines.markersize`: 7 pt
+across on slides, 3.5 pt on paper) and down to 45% of its diameter, the
+smallest disc whose colour still reads. A figure that needs less than that
+prints a notice, since no marker size can then separate the points: draw
+their density with `map --map_type hexbin`, or give `--marker_size AREA`
+(points²) to choose the size yourself. `--sizeby` spreads the sizes around
+the chosen one. With `--colorby`, the points are drawn in a fixed random
+order, so that the last rows of the data do not hide the others where they
+overlap.
+
 The yields of a search are counts, so they are bars: the simulated
 background and signal stacked in each mass region, with the band of their
 total error, and the data as points on top.
@@ -842,7 +1122,7 @@ plotipus cat --datafile Distributions -x Distribution -y Value --hue Sample --se
 ![True against measured values of exponential samples coloured by their residual](images/options/scatter.png)
 
 ```bash
-plotipus scatter --datafile Distributions -x Value -y Response --colorby Residual --select Distribution Sample -s Exponential Data --marker_size 4 --rangey 0.5 1.5 --labelx True --labely 'Measured / True' --title 'Points coloured by a third column'
+plotipus scatter --datafile Distributions -x Value -y Response --colorby Residual --select Distribution Sample -s Exponential Data --rangey 0.5 1.5 --labelx True --labely 'Measured / True' --title 'Points coloured by a third column'
 ```
 
 `--hue` gives each row its own colour and legend entry. Here the rows are
@@ -851,12 +1131,14 @@ three distributions picked with `--select` (values of one key are OR-ed):
 ![True against measured values of Gaussian, exponential and log-normal data, one colour each](images/options/hue.png)
 
 ```bash
-plotipus scatter --datafile Distributions -x Value -y Response --hue Distribution --select Sample Distribution Distribution Distribution -s Data Gaussian Exponential Log-normal --marker_size 4 --rangey 0.5 1.5 --legend_loc 'lower right' --labelx True --labely 'Measured / True' --title 'Points coloured by group (--hue)'
+plotipus scatter --datafile Distributions -x Value -y Response --hue Distribution --select Sample Distribution Distribution Distribution -s Data Gaussian Exponential Log-normal --rangey 0.5 1.5 --legend_loc 'lower right' --labelx True --labely 'Measured / True' --title 'Points coloured by group (--hue)'
 ```
 
 ## Tables
 
-`table` aggregates `-y` into LaTeX (and `--html`) tables: rows are configs
+`table` aggregates `-y` into LaTeX tables (and with `--html`, `--markdown`
+or `--pdf` also an HTML page, a Markdown table or a PDF of the tabular cropped
+to it, compiled with `pdflatex`): rows are configs
 (or `--row_name` values), columns the `--variables`, each cell the `--agg`
 (`mean`, `sum`, `std`, `median`) of its values with an error. The error
 follows the quantity, as in the plots (style guide U10):
@@ -912,3 +1194,9 @@ plotipus table --datafile Yields -y Counts --hue Particle --variable_name Stage 
 
 (the gallery's `Yields`, J5; the LaTeX writes the intervals as
 $x^{+a}_{-b}$.)
+
+Around the tabular: `--heading TEXT` writes a centred line above it (for a
+table without a caption), `--footer_rows ROW ...` appends LaTeX rows after a
+`\midrule` at the bottom (reference values that are not in the data), and
+`--flat_header` keeps a single header row when the column group title is
+empty.

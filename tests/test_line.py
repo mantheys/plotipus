@@ -1443,3 +1443,15 @@ def test_hidden_tick_at_zero_uses_the_axis_scale():
     labels = formatter.format_ticks(locs)
     assert labels[2] == "" and all(labels[i] for i in (0, 1, 3, 4))
     plt.close(fig)
+
+
+def test_mirror_reflects_the_errors(make_project):
+    # --mirror doubles the series; its error band must be reflected with it (crashed with a shape mismatch).
+    x = np.arange(0.5, 5, 1.0)
+    frame = pd.DataFrame([{"Values": x, "Eff": 10 * x, "EffError": np.ones_like(x), "Config": c, "Name": "n"}
+                          for c in ("a", "b")])
+    out = make_project({"a_n_Spec": frame[frame.Config == "a"], "b_n_Spec": frame[frame.Config == "b"]})
+    for edge in ([], ["--mirror_edge"]):
+        outputs = line.main(["--datafile", "Spec", "--configs", "a", "b", "--names", "n", "-x", "Values", "-y", "Eff",
+                             "--mirror", "a", *edge, "--by_config", "--plot_type", "step"])
+        assert (out / outputs[0]).exists()

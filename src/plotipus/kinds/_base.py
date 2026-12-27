@@ -9,7 +9,7 @@ import sys
 
 import matplotlib
 
-from .. import registry
+from .. import _capture, registry
 from .. import style
 from ..annotations import add_annotation_args
 from ..scales import add_scale_args
@@ -74,13 +74,27 @@ def _log_labels_item(value):
     return value
 
 
+def _figure_format(value):
+    from ..io import figure_formats
+
+    value = value.lower().lstrip(".")
+    if value not in figure_formats():
+        raise argparse.ArgumentTypeError(f"unknown format {value!r} (one of {', '.join(figure_formats())})")
+    return value
+
+
 def add_output_args(parser):
     add = parser.add_argument
     add("--output_suffix", type=str, default=None,
         help="Last part of the output file name (default: the kind, e.g. 'line.png').")
     add("--filename_prefix", type=str, default=None, help="First part of the output file name.")
-    add("--format", type=str, default=None, help="File format when --output_suffix has no extension (default png).")
+    add("--format", nargs="+", type=_figure_format, default=None, metavar="FORMAT",
+        help="File format(s) of the figure, e.g. 'png pdf': drawn once, written once per format with the same "
+        "name (default: an extension in --output_suffix, else [project] formats, else png).")
     add("--show", action="store_true", default=False, help="Keep figures open (interactive use).")
+    add("--transparent", action="store_true", default=False,
+        help="Save with a transparent background (figure and axes) instead of the style's paper colour, "
+        "to place the figure on any background (PNG, PDF, SVG).")
     add_media_args(parser)
     add_header_args(parser)
     add_annotation_args(parser)
@@ -128,7 +142,8 @@ def main(module, argv=None):
 def _run(module, argv):
     parser = module.build_parser()
     args = parser.parse_args(argv)
-    if not getattr(args, "show", False):
+    # A Python call (plotipus.api) leaves the caller's backend alone.
+    if not getattr(args, "show", False) and _capture.current() is None:
         matplotlib.use("Agg")
     setup_legend_frame(args)
     style.set_layout(getattr(args, "layout", None))

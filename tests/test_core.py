@@ -18,7 +18,8 @@ from plotipus.io import import_data, make_name_from_args, read_pickle_frame
 from plotipus.legacy import expand_abbreviations, option_values, rename
 from plotipus.lower import group_difference, operation_series, pairwise, parse_lower
 from plotipus.selection import filter_dataframe
-from plotipus.transforms import combine, edges_from_centers, merge_groups, mirror, rebin_rows
+from plotipus.transforms import combine, edges_from_centers, merge_groups, mirror, mirror_error, rebin_rows
+from plotipus.kinds import line as line_kind
 
 
 def ns(**kwargs):
@@ -277,6 +278,12 @@ def test_transforms():
     x, y = mirror([0, 1, 2], [1, 2, 3])
     np.testing.assert_allclose(x, [0, 1, 2, 3, 4])
     np.testing.assert_allclose(y, [1, 2, 3, 2, 1])
+    np.testing.assert_allclose(mirror_error(np.array([1, 2, 3])), [1, 2, 3, 2, 1])
+    np.testing.assert_allclose(mirror_error(np.array([1, 2, 3]), at_edge=True), [1, 2, 3, 3, 2, 1])
+    low, high = mirror_error([[1, 2], [3, 4]])
+    np.testing.assert_allclose(low, [1, 2, 1])
+    np.testing.assert_allclose(high, [3, 4, 3])
+    assert mirror_error(None) is None
     grid = np.array([0.0, 1.0, 2.0])
     total, error = combine([(grid, np.ones(3), np.ones(3)), (grid, np.ones(3), np.ones(3))], grid, "sum")
     np.testing.assert_allclose(total, 2)
@@ -565,3 +572,72 @@ def test_title_case_keeps_units_after_numbers():
     assert _title_case_words("12 - 35 kpc") == "12 - 35 kpc"
     assert _title_case_words("whitened strain") == "Whitened Strain"
     assert _title_case_words("energy above 2 GeV only") == "Energy Above 2 GeV Only"
+
+
+def test_transparent_saves_without_background(tmp_path):
+    """--transparent: the figure and axes backgrounds are left out of the file; the default keeps the paper."""
+    import matplotlib.pyplot as plt
+    from matplotlib.image import imread
+
+    from plotipus.io import save_figure_to_paths
+    from plotipus.kinds import line
+
+    assert line.build_parser().parse_args(["--datafile", "x", "-y", "Y", "--transparent"]).transparent
+    for transparent, alpha in ((True, 0.0), (False, 1.0)):
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [0, 1])
+        save_figure_to_paths(fig, [str(tmp_path)], f"figure_{transparent}.png", transparent=transparent)
+        plt.close(fig)
+        image = imread(tmp_path / f"figure_{transparent}.png")
+        assert image[5, 5, 3] == alpha and image[image.shape[0] // 4, image.shape[1] // 2, 3] == alpha
+
+
+# --- Output formats (--format, [project] formats, plotipus run --format) ---
+
+def _formats_frame():
+    x = np.arange(0.5, 10, 1.0)
+    return pd.DataFrame([{"Energy": x, "Counts": np.exp(-x / 3), "Sample": "A"}])
+
+
+def test_format_writes_every_format_from_one_command(make_project):
+    out = make_project({"Spectra": _formats_frame()})
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts", "--format", "png", "pdf", "svg"])
+    names = sorted(p.name for p in out.iterdir())
+    assert names == ["spectra_energy_counts_line.pdf", "spectra_energy_counts_line.png", "spectra_energy_counts_line.svg"]
+    assert (out / "spectra_energy_counts_line.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_format_replaces_the_default_extension(make_project):
+    # --format pdf alone used to be ignored unless --output_suffix had no extension.
+    out = make_project({"Spectra": _formats_frame()})
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts", "--format", "pdf"])
+    assert [p.name for p in out.iterdir()] == ["spectra_energy_counts_line.pdf"]
+
+
+def test_format_with_an_output_suffix_extension(make_project):
+    out = make_project({"Spectra": _formats_frame()})
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts", "--output_suffix", "scan.png",
+              "--format", "pdf", "png"])
+    assert sorted(p.name for p in out.iterdir()) == ["spectra_energy_counts_scan.pdf", "spectra_energy_counts_scan.png"]
+
+
+def test_project_formats_and_explicit_extension(make_project):
+    out = make_project({"Spectra": _formats_frame()}, 'formats = ["png", "pdf"]\n')
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts"])
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts", "--logy", "--output_suffix", "only.png"])
+    assert sorted(p.name for p in out.iterdir()) == ["spectra_energy_counts_line.pdf", "spectra_energy_counts_line.png",
+                                                     "spectra_energy_counts_logy_only.png"]
+
+
+def test_default_output_is_unchanged_by_the_format_machinery(make_project):
+    out = make_project({"Spectra": _formats_frame()})
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts"])
+    first = (out / "spectra_energy_counts_line.png").read_bytes()
+    line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts", "--format", "png", "pdf"])
+    assert (out / "spectra_energy_counts_line.png").read_bytes() == first
+
+
+def test_unknown_format_is_an_argument_error(make_project):
+    make_project({"Spectra": _formats_frame()})
+    with pytest.raises(SystemExit):
+        line_kind.main(["--datafile", "Spectra", "-x", "Energy", "-y", "Counts", "--format", "docx"])

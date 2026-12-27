@@ -13,13 +13,14 @@ selection stage by stage with their efficiencies.
 
 import html
 import os
+import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from rich import print as rprint
 
-from .. import registry, style, uncertainty
+from .. import _capture, registry, style, uncertainty
 from ..args import add_common_args
 from ..format import format_value, format_with_band, format_with_error, format_with_interval
 from ..intervals import clopper_pearson, garwood
@@ -152,6 +153,12 @@ def build_parser():
     add("--caption_file", type=str, default=None,
         help="Caption read from a file (path, or name in the project's captions_dir setting)")
     add("--header_title", type=str, default=None, help="Title row above \\toprule")
+    add("--heading", type=str, default=None,
+        help="Centred heading line above the tabular (writes \\centering and the text), for tables without a caption")
+    add("--flat_header", action="store_true",
+        help="One header row when the column group title is empty (-t ''): row label and column titles together")
+    add("--footer_rows", nargs="+", default=None, metavar="ROW",
+        help="LaTeX rows appended after a \\midrule at the bottom of the table, e.g. reference values not in the data")
     add("--label", type=str, default=None, help="\\label after the caption")
     add("--table_env", type=str, default="table*", help="Float environment; 'none' writes only the tabular")
     add("--bare", action="store_true", help="Shorthand for --table_env none")
@@ -159,6 +166,10 @@ def build_parser():
     add("--no_tabular", action="store_true", help="Also drop the \\begin/\\end{tabular} lines")
     add("--output_name", type=str, default=None, help="Fixed output file name")
     add("--html", action="store_true", help="Also write an HTML table")
+    add("--markdown", action="store_true", help="Also write a Markdown table (.md; LaTeX cells kept as written)")
+    add("--pdf", action="store_true",
+        help="Also write the tabular as a PDF cropped to the table, compiled with pdflatex (needs a LaTeX installation "
+        "with booktabs; siunitx for --siunitx)")
     return parser
 
 
@@ -826,6 +837,71 @@ HTML_TEMPLATE = """
         """
 
 
+def _header_text(column):
+    if isinstance(column, tuple):
+        return " ".join(str(level) for level in column if str(level).strip())
+    return str(column)
+
+
+def markdown_table(table, title=None):
+    """``table`` as a Markdown pipe table, below its ``title`` in bold: the
+    first column left-aligned, the others centred (as the LaTeX ``l c c
+    ...``); levels of a multi-level header are joined, LaTeX in the cells is
+    kept as written."""
+    def cell(value):
+        return str(value).replace("|", "\\|").replace("\n", " ")
+
+    header = [cell(_header_text(c)) for c in table.columns]
+    rows = ["| " + " | ".join(header) + " |", "|" + "|".join([":---"] + [":---:"] * (len(header) - 1)) + "|"]
+    rows += ["| " + " | ".join(cell(v) for v in row) + " |" for row in table.itertuples(index=False)]
+    return (f"**{title}**\n\n" if title else "") + "\n".join(rows) + "\n"
+
+
+# A document whose page is the size of the tabular (no float, caption or label: those belong to a paper).
+PDF_TEMPLATE = r"""\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,booktabs}
+\IfFileExists{siunitx.sty}{\usepackage{siunitx}}{}
+\IfFileExists{multirow.sty}{\usepackage{multirow}}{}
+\pagestyle{empty}
+\newsavebox\plotipustable
+\begin{document}
+\begin{lrbox}{\plotipustable}
+TABULAR\end{lrbox}
+\pdfpagewidth=\dimexpr\wd\plotipustable+2em\relax
+\pdfpageheight=\dimexpr\ht\plotipustable+\dp\plotipustable+2em\relax
+\hoffset=-1in \voffset=-1in \oddsidemargin=1em \topmargin=1em \headheight=0pt \headsep=0pt
+\parindent=0pt \topskip=0pt
+\vbox to 0pt{\usebox\plotipustable\vss}
+\end{document}
+"""
+
+
+def pdf_source(tabular):
+    """The LaTeX document of :func:`write_pdf` for a ``tabular`` environment."""
+    return PDF_TEMPLATE.replace("TABULAR", tabular, 1)
+
+
+def write_pdf(path, tabular):
+    """Compile a ``tabular`` environment with pdflatex into ``path``, on a
+    page cropped to the table."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("pdflatex") is None:
+        raise SystemExit("--pdf needs pdflatex (a LaTeX installation with booktabs) on the PATH.")
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "table.tex"
+        source.write_text(pdf_source(tabular))
+        result = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", source.name], cwd=work,
+                                capture_output=True, text=True)
+        if result.returncode:
+            errors = [line for line in result.stdout.splitlines() if line.startswith("!")]
+            raise SystemExit(f"--pdf: pdflatex failed: {'; '.join(errors) or result.stdout[-500:]}")
+        shutil.copyfile(Path(work) / "table.pdf", path)
+
+
 def run(args):
     if args.bare:
         args.table_env = "none"
@@ -899,7 +975,8 @@ def run(args):
     if caption is None:
         caption = args.title
 
-    def write_latex(path):
+    def latex_text(bare=False):
+        """The .tex file; ``bare``: the tabular alone (for --pdf), without caption, float or trimming."""
         if args.block_rows:
             n_group = (1 if args.row_group else 0) + (0 if args.drop_config else 1)
             tabular = blocked_tabular(table, args, label_mapping, n_group)
@@ -907,24 +984,51 @@ def run(args):
             tabular = table.to_latex(index=False, column_format="l" + "c" * (table.shape[1] - 1),
                                      multicolumn_format="c", bold_rows=False, escape=False)
         width = table.shape[1]
+        if args.flat_header:
+            # Drop an empty column-group row: its row-label cell moves down to the column titles.
+            tabular = re.sub(r"^(.*?) & \\multicolumn\{\d+\}\{c\}\{\} \\\\\n *& ", r"\1 & ", tabular, count=1, flags=re.M)
         if args.header_title:
             tabular = tabular.replace("\\toprule\n", f"\\multicolumn{{{width}}}{{c}}{{{args.header_title}}} \\\\\n\\toprule\n", 1)
         if args.title:
             title_row = f"\\multicolumn{{{width}}}{{c}}{{{args.title}}} \\\\\n\\midrule\n"
             tabular = tabular.replace("\\toprule\n", "\\toprule\n" + title_row, 1)
+        if args.footer_rows:
+            rows = "".join(row.strip().removesuffix("\\\\").rstrip() + " \\\\\n" for row in args.footer_rows)
+            tabular = tabular.replace("\\bottomrule", f"\\midrule\n{rows}\\bottomrule", 1)
+        if args.heading:
+            tabular = f"\\centering\n{args.heading}\\\\\n{tabular}"
+        if bare:
+            return tabular
         if caption is not None and args.table_env != "none":
             label = f"\\label{{{args.label}}}\n" if args.label else ""
             tabular = (f"\\begin{{{args.table_env}}}[t]\n{tabular}\\caption{{{caption}}}\n{label}"
                        f"\\end{{{args.table_env}}}\n")
         if args.no_table or args.no_tabular:
             tabular = trim_environment_lines(tabular, no_table=True, no_tabular=args.no_tabular)
+        return tabular
+
+    def write_latex(path):
         with open(path, "w") as handle:
-            handle.write(tabular)
+            handle.write(latex_text())
 
     from ..selection import report_unmatched_removals
 
     report_unmatched_removals(args)
+    capture = _capture.current()
+    if capture is not None:
+        capture.tables.append(_capture.TableText(frame=table.copy(), latex=latex_text(),
+                                                 html=table.to_html(index=False, border=0), markdown=markdown_table(table, args.title)))
     save_table_to_paths(write_latex, args.output, filename)
+
+    if args.markdown:
+        def write_markdown(path):
+            with open(path, "w") as handle:
+                handle.write(markdown_table(table, args.title))
+
+        save_table_to_paths(write_markdown, args.output, make_name_from_args(args, prefix=None, suffix="table.md"))
+    if args.pdf:
+        save_table_to_paths(lambda path: write_pdf(path, latex_text(bare=True)), args.output,
+                            filename[:-len(".tex")] + ".pdf" if filename.endswith(".tex") else filename + ".pdf")
 
     if args.html:
         content = (HTML_TEMPLATE.replace("TITLE", html.escape(args.title or "Table"), 1)

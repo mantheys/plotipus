@@ -315,6 +315,22 @@ def mirror(x, y, at_edge=False):
     return np.concatenate((x, x[:-1] + (x[-1] - x[0]) + width)), np.concatenate((y, y[-2::-1]))
 
 
+def mirror_error(error, at_edge=False):
+    """The errors of a series extended by ``mirror`` (same ``at_edge``):
+    a symmetric array or a [lower, upper] list, each reflected as the values
+    are; None stays None."""
+    def reflect(e):
+        if e is None:
+            return None
+        e = np.asarray(e, dtype=float)
+        return np.concatenate((e, e[::-1] if at_edge else e[-2::-1]))
+    if error is None:
+        return None
+    if isinstance(error, list):
+        return [reflect(e) for e in error]
+    return reflect(error)
+
+
 def project(x, y, target_x, scale=1.0, offset=0.0, error=None):
     """Values of the series (x rescaled by ``scale`` and shifted by
     ``offset``) interpolated on ``target_x`` (0 below the range); errors
